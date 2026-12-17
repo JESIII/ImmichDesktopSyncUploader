@@ -1,10 +1,28 @@
-# Immich Uploader
+<p align="center">
+  <img src="Assets/app.png" width="128" alt="Immich Uploader logo">
+</p>
 
-A lightweight Windows tray app that automates uploads to a self-hosted [Immich](https://immich.app/) server using [`immich-go`](https://github.com/simulot/immich-go).
+<h1 align="center">Immich Uploader</h1>
+
+<p align="center">A lightweight Windows tray app that automates uploads to a self-hosted <a href="https://immich.app/">Immich</a> server using <a href="https://github.com/simulot/immich-go"><code>immich-go</code></a>.</p>
 
 It runs in the system tray, uploads on a schedule, watches folders in real time, deduplicates work via `immich-go`'s server-side SHA-1 checks, and supports pause/resume, optional monthly full rescans, and per-folder incremental scanning.
 
 > Requires `immich-go.exe` placed next to this app (e.g. one folder up, or alongside `ImmichUploader.exe` after install). The app shells out to it for every upload.
+
+## Screenshots
+
+![Dashboard](docs/screenshots/dashboard.png)
+
+| Activity | Connection |
+| --- | --- |
+| ![Activity](docs/screenshots/activity.png) | ![Connection](docs/screenshots/connection.png) |
+
+| Upload options | Schedule & watcher |
+| --- | --- |
+| ![Upload options](docs/screenshots/upload-options.png) | ![Schedule & watcher](docs/screenshots/schedule.png) |
+
+*Screenshots use sample settings and a placeholder server address.*
 
 ## Project layout
 
@@ -28,7 +46,8 @@ ImmichUploader\
 ├── StateStore.cs                # per-folder last-success, rescan + schedule markers
 ├── AutoStart.cs                 # HKCU Run registry toggle
 ├── TrayIcons.cs                 # window + state-coloured tray icons (from Assets\)
-├── Assets\                      # app.ico (exe/window icon) + logo PNGs (tray glyph)
+├── Assets\                      # app.ico (exe/window icon) + logo PNGs (tray glyph, sidebar brand)
+├── docs\screenshots\            # README screenshots (sample settings, no personal data)
 ├── GlobalUsings.cs
 ├── Upload-Immich.ps1            # standalone PowerShell fallback (batch only)
 ├── setup.ps1                    # legacy install/uninstall helper
