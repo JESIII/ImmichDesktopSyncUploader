@@ -64,19 +64,14 @@ public sealed class ImmichGoRunner : IUploadRunner
         args.Add($"--concurrent-tasks={Math.Clamp(cfg.Concurrency, 1, 20)}");
         args.Add($"--on-errors={AppConfig.NormalizeOnErrors(cfg.OnErrors)}");
 
-        if (!string.IsNullOrWhiteSpace(cfg.ManageBurst))
-            args.Add($"--manage-burst={cfg.ManageBurst.Trim()}");
-        if (!string.IsNullOrWhiteSpace(cfg.ManageRawJpeg))
-            args.Add($"--manage-raw-jpeg={cfg.ManageRawJpeg.Trim()}");
-
         args.Add($"--client-timeout={Math.Clamp(cfg.ClientTimeoutMinutes, 1, 24 * 60)}m");
         if (!string.IsNullOrWhiteSpace(cfg.LogLevel)) args.Add($"--log-level={cfg.LogLevel}");
 
         // ── Simple options (immich-go defaults apply when unset) ──
         if (!IsDefault(cfg.FolderAsAlbum, "NONE")) args.Add($"--folder-as-album={cfg.FolderAsAlbum}");
         if (!string.IsNullOrWhiteSpace(cfg.IntoAlbum)) args.Add($"--into-album={cfg.IntoAlbum}");
-        if (!string.IsNullOrWhiteSpace(cfg.ManageBurst)) args.Add($"--manage-burst={cfg.ManageBurst}");
-        if (!string.IsNullOrWhiteSpace(cfg.ManageRawJpeg)) args.Add($"--manage-raw-jpeg={cfg.ManageRawJpeg}");
+        if (!string.IsNullOrWhiteSpace(cfg.ManageBurst)) args.Add($"--manage-burst={cfg.ManageBurst.Trim()}");
+        if (!string.IsNullOrWhiteSpace(cfg.ManageRawJpeg)) args.Add($"--manage-raw-jpeg={cfg.ManageRawJpeg.Trim()}");
         if (!IsDefault(cfg.ManageHeicJpeg, "NoStack")) args.Add($"--manage-heic-jpeg={cfg.ManageHeicJpeg}");
 
         // ── Advanced options (emit only when enabled / non-default) ──

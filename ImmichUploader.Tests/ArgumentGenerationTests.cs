@@ -201,6 +201,30 @@ public class ArgumentGenerationTests
     }
 
     [Fact]
+    public void BuildInvocation_EmitsEachFlagAtMostOnce()
+    {
+        var cfg = NewConfig();
+        cfg.IntoAlbum = "Everything";
+        cfg.ManageBurst = "StackKeepRaw";
+        cfg.ManageRawJpeg = "StackCoverJPG";
+        cfg.ManageHeicJpeg = "StackCoverHeic";
+        cfg.Tags = "one,two";
+
+        var invocation = ImmichGoRunner.BuildInvocation(cfg, "x", DateTime.UtcNow);
+
+        var flagNames = invocation.Arguments
+            .Where(a => a.StartsWith("--"))
+            .Select(a => a.Split('=')[0])
+            .ToList();
+        foreach (var group in flagNames.GroupBy(f => f))
+        {
+            if (group.Key is "--ban-file" or "--tag") continue; // intentionally repeatable
+            Assert.True(group.Count() == 1, $"{group.Key} was emitted {group.Count()} times");
+        }
+        Assert.Equal(2, flagNames.Count(f => f == "--tag"));
+    }
+
+    [Fact]
     public void BuildInvocation_WarnsForOverwriteAndDryRun()
     {
         var cfg = NewConfig();

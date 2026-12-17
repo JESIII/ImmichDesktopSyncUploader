@@ -242,6 +242,96 @@ public class OrchestratorTests
         orchestrator.TogglePause();
         Assert.True(done.Wait(TimeSpan.FromSeconds(10)));
         Assert.Equal(1, runner.CallCount);
+        Assert.False(orchestrator.IsPaused);
+    }
+
+    [Fact]
+    public void Pause_IsClearedAfterCancelledRunSoNextRunStarts()
+    {
+        using var temp = new TempFolder();
+        var a = temp.CreateDir("a");
+        var cfg = TestConfig.Create(a);
+
+        var runner = new FakeRunner
+        {
+            Handler = r =>
+            {
+                r.CancellationToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(2));
+                return new UploadResult { Success = false, ExitCode = -2, Message = "Cancelled", SourceFolder = r.SourceFolder, RunMode = r.RunMode };
+            }
+        };
+        var state = new UploadState();
+        using var orchestrator = new UploadOrchestrator(runner, () => state, _ => { });
+
+        orchestrator.TogglePause();
+        orchestrator.RequestRun(cfg, new UploadOrchestrator.RunOptions { Trigger = "manual" });
+        var firstDone = new ManualResetEventSlim(false);
+        orchestrator.RunCompleted += _ => firstDone.Set();
+        orchestrator.Cancel();
+        Assert.True(firstDone.Wait(TimeSpan.FromSeconds(10)));
+        Assert.False(orchestrator.IsPaused);
+
+        runner.Handler = r => Ok(r);
+        var secondDone = new ManualResetEventSlim(false);
+        orchestrator.RunCompleted += _ => secondDone.Set();
+        orchestrator.RequestRun(cfg, new UploadOrchestrator.RunOptions { Trigger = "manual" });
+        Assert.True(secondDone.Wait(TimeSpan.FromSeconds(10)));
+        Assert.Equal(1, runner.CallCount);
+    }
+
+    [Fact]
+    public void Run_SnapshotsEveryConfiguredOption()
+    {
+        using var temp = new TempFolder();
+        var a = temp.CreateDir("a");
+        var cfg = TestConfig.Create(a);
+        cfg.FolderAsAlbum = "PATH";
+        cfg.IntoAlbum = "Archive";
+        cfg.ManageHeicJpeg = "StackCoverHeic";
+        cfg.DateFromName = false;
+        cfg.IgnoreSidecarFiles = true;
+        cfg.FolderAsTags = true;
+        cfg.Overwrite = true;
+        cfg.DryRun = true;
+        cfg.DeviceUuid = "dev-7";
+        cfg.TimeZone = "UTC";
+        cfg.AlbumPathJoiner = " / ";
+        cfg.IncludeExtensions = ".jpg,.png";
+        cfg.ExcludeExtensions = ".thm";
+        cfg.BanFiles = "@eaDir/";
+        cfg.Tags = "a,b";
+        cfg.IncludeType = "IMAGE";
+        cfg.LogLevel = "DEBUG";
+        cfg.ManageRawJpeg = "StackCoverJPG";
+
+        var runner = new FakeRunner();
+        var state = new UploadState();
+        using var orchestrator = new UploadOrchestrator(runner, () => state, _ => { });
+        var done = new ManualResetEventSlim(false);
+        orchestrator.RunCompleted += _ => done.Set();
+
+        orchestrator.RequestRun(cfg, new UploadOrchestrator.RunOptions { Trigger = "manual" });
+
+        Assert.True(done.Wait(TimeSpan.FromSeconds(10)));
+        var seen = Assert.Single(runner.Requests).Config;
+        Assert.Equal("PATH", seen.FolderAsAlbum);
+        Assert.Equal("Archive", seen.IntoAlbum);
+        Assert.Equal("StackCoverHeic", seen.ManageHeicJpeg);
+        Assert.False(seen.DateFromName);
+        Assert.True(seen.IgnoreSidecarFiles);
+        Assert.True(seen.FolderAsTags);
+        Assert.True(seen.Overwrite);
+        Assert.True(seen.DryRun);
+        Assert.Equal("dev-7", seen.DeviceUuid);
+        Assert.Equal("UTC", seen.TimeZone);
+        Assert.Equal(" / ", seen.AlbumPathJoiner);
+        Assert.Equal(".jpg,.png", seen.IncludeExtensions);
+        Assert.Equal(".thm", seen.ExcludeExtensions);
+        Assert.Equal("@eaDir/", seen.BanFiles);
+        Assert.Equal("a,b", seen.Tags);
+        Assert.Equal("IMAGE", seen.IncludeType);
+        Assert.Equal("DEBUG", seen.LogLevel);
+        Assert.Equal("StackCoverJPG", seen.ManageRawJpeg);
     }
 
     [Fact]

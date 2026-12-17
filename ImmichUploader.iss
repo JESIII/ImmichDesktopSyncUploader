@@ -6,7 +6,7 @@
 #define MyAppPublisher "Personal"
 #define MyAppExeName "ImmichUploader.exe"
 ; Bump together with <Version> in ImmichUploader.csproj.
-#define MyAppVersion "1.1.1"
+#define MyAppVersion "1.2.0"
 
 [Setup]
 AppId={{A3F1C8B2-7E4D-4F2A-9B5C-1D3E6F8A9C2B}

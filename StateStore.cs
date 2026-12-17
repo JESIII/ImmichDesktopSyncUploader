@@ -40,10 +40,9 @@ public static class StateStore
         {
             var json = File.ReadAllText(path);
             var state = JsonSerializer.Deserialize<UploadState>(json, Options) ?? new UploadState();
-            if (state.LastSuccessByFolder is null)
-            {
-                state.LastSuccessByFolder = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
-            }
+            state.LastSuccessByFolder = state.LastSuccessByFolder is null
+                ? new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, DateTime>(state.LastSuccessByFolder, StringComparer.OrdinalIgnoreCase);
             return state;
         }
         catch

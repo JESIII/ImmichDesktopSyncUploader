@@ -106,6 +106,36 @@ public class ConfigMigrationTests
     }
 
     [Fact]
+    public void CopyFrom_CopiesEverySettingAndSeparatesLists()
+    {
+        var source = new AppConfig
+        {
+            Server = "http://new",
+            Folders = new List<string> { @"C:\A", @"C:\B" },
+            FolderAsTags = true,
+            ManageRawJpeg = "KeepRaw",
+            BanFiles = "@eaDir/",
+            LaunchOnWindowsStartup = true,
+            WatcherDebounceSeconds = 45
+        };
+        source.Normalize();
+        var dest = new AppConfig();
+
+        dest.CopyFrom(source);
+
+        Assert.Equal("http://new", dest.Server);
+        Assert.Equal(new[] { @"C:\A", @"C:\B" }, dest.Folders);
+        Assert.True(dest.FolderAsTags);
+        Assert.Equal("KeepRaw", dest.ManageRawJpeg);
+        Assert.Equal("@eaDir/", dest.BanFiles);
+        Assert.True(dest.LaunchOnWindowsStartup);
+        Assert.Equal(45, dest.WatcherDebounceSeconds);
+
+        dest.Folders.Add(@"C:\C");
+        Assert.Equal(2, source.Folders.Count);
+    }
+
+    [Fact]
     public void Normalize_LogLevelAcceptsKnownValuesCaseInsensitively()
     {
         var cfg = new AppConfig { LogLevel = "debug" };

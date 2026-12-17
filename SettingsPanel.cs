@@ -1,16 +1,25 @@
+using System.Drawing;
+using System.Windows.Forms;
+
 namespace ImmichUploader;
 
+public enum SettingsSection
+{
+    Server,
+    Folders,
+    Options,
+    Schedule,
+    Startup
+}
+
 /// <summary>
-/// Reusable settings UI mirroring the immich-go-gui tab layout: connection,
-/// folders/concurrency, the full immich-go upload-from-folder flag surface
-/// (simple + advanced), scheduling/watcher, and startup/logs.
-///
-/// Hosted both by <see cref="MainForm"/> (as a tab, so settings are surfaced in
-/// the main window) and by <see cref="SettingsForm"/> (as a modal dialog).
+/// All settings controls live here, grouped into the five sections selected by
+/// the main window's sidebar (or the SettingsForm host). Contains no nested
+/// TabControl of its own.
 /// </summary>
 public sealed class SettingsPanel : UserControl
 {
-    private readonly bool _initialAutostart;
+    private static readonly Color InputFill = Color.FromArgb(251, 249, 244);
 
     // Server
     private TextBox _serverBox = null!;
@@ -77,12 +86,10 @@ public sealed class SettingsPanel : UserControl
     private CheckBox _startMinimizedCheck = null!;
     private TextBox _logDirBox = null!;
 
-    /// <summary>True when the Windows autostart registry entry was toggled.</summary>
-    public bool AutostartChanged { get; private set; }
+    private readonly Dictionary<SettingsSection, Panel> _pages = new();
 
     public SettingsPanel()
     {
-        _initialAutostart = AutoStart.IsEnabled();
         InitializeComponent();
     }
 
@@ -91,382 +98,614 @@ public sealed class SettingsPanel : UserControl
     private void InitializeComponent()
     {
         Dock = DockStyle.Fill;
-        Font = new System.Drawing.Font("Segoe UI", 9f);
+        BackColor = UiPalette.Surface;
+        Font = UiFonts.Text(10f);
+        DoubleBuffered = true;
 
-        var tabs = new TabControl { Dock = DockStyle.Fill };
-        var tabServer = new TabPage("Server");
-        var tabFolders = new TabPage("Folders & Concurrency");
-        var tabFlags = new TabPage("immich-go Options");
-        var tabSchedule = new TabPage("Schedule & Watcher");
-        var tabStartup = new TabPage("Startup & Logs");
-        tabs.TabPages.Add(tabServer);
-        tabs.TabPages.Add(tabFolders);
-        tabs.TabPages.Add(tabFlags);
-        tabs.TabPages.Add(tabSchedule);
-        tabs.TabPages.Add(tabStartup);
+        _pages[SettingsSection.Server] = BuildPage(BuildServerPage);
+        _pages[SettingsSection.Folders] = BuildPage(BuildFoldersPage);
+        _pages[SettingsSection.Options] = BuildPage(BuildOptionsPage);
+        _pages[SettingsSection.Schedule] = BuildPage(BuildSchedulePage);
+        _pages[SettingsSection.Startup] = BuildPage(BuildStartupPage);
 
-        BuildServerTab(tabServer);
-        BuildFoldersTab(tabFolders);
-        BuildFlagsTab(tabFlags);
-        BuildScheduleTab(tabSchedule);
-        BuildStartupTab(tabStartup);
-
-        Controls.Add(tabs);
+        Controls.AddRange(_pages.Values.Cast<Control>().ToArray());
+        SetSection(SettingsSection.Server);
     }
 
-    private void BuildServerTab(TabPage tab)
+    public void SetSection(SettingsSection section)
     {
-        var layout = Grid(2, 5, 130);
-        for (int i = 0; i < 5; i++) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        foreach (var (key, page) in _pages)
+        {
+            page.Visible = key == section;
+            if (key == section) page.AutoScrollPosition = Point.Empty;
+        }
+    }
 
-        layout.Controls.Add(Label("Server URL:"), 0, 0);
-        _serverBox = new TextBox { Dock = DockStyle.Fill };
-        layout.Controls.Add(_serverBox, 1, 0);
+    private Panel BuildPage(Action<TableLayoutPanel> build)
+    {
+        var page = new Panel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            BackColor = UiPalette.Surface,
+            Visible = false
+        };
+        var stack = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 0,
+            BackColor = UiPalette.Surface,
+            Padding = new Padding(0, 0, 10, 12),
+            Margin = new Padding(0)
+        };
+        stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        build(stack);
+        page.Controls.Add(stack);
+        return page;
+    }
 
-        layout.Controls.Add(Label("API Key:"), 0, 1);
-        _apiKeyBox = new TextBox { Dock = DockStyle.Fill, UseSystemPasswordChar = true };
-        _showApiKeyCheck = new CheckBox { Text = "Show", Width = 70 };
+    private static void AddCard(TableLayoutPanel stack, Control card)
+    {
+        card.Margin = new Padding(0, 0, 0, 12);
+        card.Dock = DockStyle.Top;
+        var row = stack.RowCount++;
+        stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        stack.Controls.Add(card, 0, row);
+    }
+
+    private static CardPanel MakeCard(string title, string? subtitle, out TableLayoutPanel body)
+    {
+        var card = new CardPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(22, 18, 22, 18),
+            Margin = new Padding(0),
+            FillColor = UiPalette.Card,
+            BorderColor = UiPalette.Border
+        };
+        body = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 0,
+            BackColor = UiPalette.Card,
+            Margin = new Padding(0),
+            Padding = new Padding(0)
+        };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        var titleLabel = Ui.Label(title, 12f, semibold: true, color: UiPalette.Ink, backColor: UiPalette.Card);
+        titleLabel.Margin = new Padding(0, 0, 0, subtitle is null ? 12 : 4);
+        body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        body.Controls.Add(titleLabel, 0, body.RowCount++);
+
+        if (!string.IsNullOrEmpty(subtitle))
+        {
+            var subLabel = Ui.Label(subtitle, 9f, color: UiPalette.Muted, backColor: UiPalette.Card);
+            subLabel.MaximumSize = new Size(760, 0);
+            subLabel.Margin = new Padding(0, 0, 0, 14);
+            body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            body.Controls.Add(subLabel, 0, body.RowCount++);
+        }
+
+        card.Controls.Add(body);
+        return card;
+    }
+
+    private static void AddBodyRow(TableLayoutPanel body, Control control, int bottom = 10)
+    {
+        control.Dock = DockStyle.Fill;
+        control.Margin = new Padding(0, 0, 0, bottom);
+        body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        body.Controls.Add(control, 0, body.RowCount++);
+    }
+
+    private static TableLayoutPanel FormTable()
+    {
+        var table = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            RowCount = 0,
+            BackColor = UiPalette.Card,
+            Margin = new Padding(0),
+            Padding = new Padding(0)
+        };
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        return table;
+    }
+
+    private static void AddFormRow(TableLayoutPanel table, string label, Control field, bool fill = true, int width = 0, string? hint = null, int bottom = 10)
+    {
+        var hasHint = !string.IsNullOrEmpty(hint);
+        field.BackColor = UiPalette.Card;
+        field.Margin = new Padding(0);
+
+        Control cellControl;
+        int fieldHeight;
+        if (fill)
+        {
+            field.Dock = DockStyle.Fill;
+            cellControl = field;
+            fieldHeight = Math.Max(field.Height, 28);
+        }
+        else
+        {
+            var naturalHeight = field is FlowLayoutPanel || field.AutoSize
+                ? Math.Max(field.PreferredSize.Height, 28)
+                : Math.Max(field.Height, 28);
+            fieldHeight = naturalHeight;
+            var holder = new Panel
+            {
+                BackColor = UiPalette.Card,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+                Height = fieldHeight
+            };
+            var w = width > 0 ? width : Math.Max(field.Width, 80);
+            field.Dock = DockStyle.None;
+            field.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+            field.Size = new Size(w, field.Height > 0 ? field.Height : fieldHeight);
+            field.Location = new Point(0, 0);
+            holder.Controls.Add(field);
+            cellControl = holder;
+        }
+        cellControl.Margin = new Padding(0, 0, 0, hasHint ? 4 : bottom);
+
+        var labelControl = Ui.Label(label, 9.5f, color: UiPalette.InkSoft, backColor: UiPalette.Card);
+        labelControl.Margin = new Padding(0, field is SwitchCheck ? 5 : 9, 16, hasHint ? 4 : bottom);
+        labelControl.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+
+        var row = table.RowCount++;
+        table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        table.Controls.Add(labelControl, 0, row);
+        table.Controls.Add(cellControl, 1, row);
+
+        if (hasHint)
+        {
+            var hintLabel = Ui.Label(hint!, 8.5f, color: UiPalette.Muted, backColor: UiPalette.Card);
+            hintLabel.MaximumSize = new Size(640, 0);
+            hintLabel.Margin = new Padding(0, 0, 16, bottom);
+            hintLabel.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+            var hintRow = table.RowCount++;
+            table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            table.Controls.Add(hintLabel, 1, hintRow);
+        }
+    }
+
+    private static TableLayoutPanel SwitchGrid(params CheckBox[] switches)
+    {
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            RowCount = 0,
+            BackColor = UiPalette.Card,
+            Margin = new Padding(0),
+            Padding = new Padding(0)
+        };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        for (int i = 0; i < switches.Length; i += 2)
+        {
+            int row = grid.RowCount;
+            grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            grid.RowCount++;
+            for (int col = 0; col < 2 && i + col < switches.Length; col++)
+            {
+                var sw = switches[i + col];
+                sw.BackColor = UiPalette.Card;
+                sw.Dock = DockStyle.Fill;
+                sw.Margin = new Padding(0, 0, 10, 6);
+                grid.Controls.Add(sw, col, row);
+            }
+        }
+        return grid;
+    }
+
+    private void BuildServerPage(TableLayoutPanel stack)
+    {
+        _serverBox = MakeText();
+        _apiKeyBox = MakeText(password: true);
+        _showApiKeyCheck = Ui.Switch("Show", UiPalette.Card);
         _showApiKeyCheck.CheckedChanged += (_, _) => _apiKeyBox.UseSystemPasswordChar = !_showApiKeyCheck.Checked;
-        layout.Controls.Add(RowWithTrailingControl(_apiKeyBox, _showApiKeyCheck), 1, 1);
-
-        layout.Controls.Add(Label("Admin API Key:"), 0, 2);
-        _adminKeyBox = new TextBox { Dock = DockStyle.Fill, UseSystemPasswordChar = true };
+        _adminKeyBox = MakeText(password: true);
         _adminKeyBox.TextChanged += (_, _) => UpdatePauseAvailability();
-        _showAdminKeyCheck = new CheckBox { Text = "Show", Width = 70 };
+        _showAdminKeyCheck = Ui.Switch("Show", UiPalette.Card);
         _showAdminKeyCheck.CheckedChanged += (_, _) => _adminKeyBox.UseSystemPasswordChar = !_showAdminKeyCheck.Checked;
-        layout.Controls.Add(RowWithTrailingControl(_adminKeyBox, _showAdminKeyCheck), 1, 2);
 
-        layout.Controls.Add(Label("immich-go path:"), 0, 3);
-        _immichGoPathBox = new TextBox { Dock = DockStyle.Fill };
-        var browseGo = new Button { Text = "Browse...", Width = 80 };
+        var connection = MakeCard("Connection", "Where immich-go uploads and how it signs in.", out var connBody);
+        var connTable = FormTable();
+        AddFormRow(connTable, "Server URL", Ui.WrapInput(_serverBox), fill: true, hint: "Full Immich URL including http/https and port.");
+        AddFormRow(connTable, "API key", TrailingRow(Ui.WrapInput(_apiKeyBox), _showApiKeyCheck), fill: true);
+        AddFormRow(connTable, "Admin API key", TrailingRow(Ui.WrapInput(_adminKeyBox), _showAdminKeyCheck), fill: true,
+            hint: "Only needed to pause Immich background jobs. Keys are passed by environment variable and never written to logs.", bottom: 0);
+        AddBodyRow(connBody, connTable, 0);
+        AddCard(stack, connection);
+
+        _immichGoPathBox = MakeText();
+        var engine = MakeCard("immich-go", "The binary this app shells out to for every upload.", out var engineBody);
+        var engineTable = FormTable();
+        var browseGo = Ui.Button("Browse", ButtonKind.Secondary, 88, 38);
         browseGo.Click += (_, _) =>
         {
             using var ofd = new OpenFileDialog { Filter = "immich-go.exe|immich-go.exe|All files (*.*)|*.*" };
             if (ofd.ShowDialog() == DialogResult.OK) _immichGoPathBox.Text = ofd.FileName;
         };
-        layout.Controls.Add(RowWithTrailingControl(_immichGoPathBox, browseGo), 1, 3);
-
-        layout.Controls.Add(new Label
-        {
-            Text = "The Admin API key is only needed to pause Immich background jobs. Both keys are passed to " +
-                   "immich-go via environment variables and are never written to logs.",
-            ForeColor = System.Drawing.Color.DimGray,
-            AutoSize = true
-        }, 1, 4);
-
-        tab.Controls.Add(layout);
+        AddFormRow(engineTable, "Executable", TrailingRow(Ui.WrapInput(_immichGoPathBox), browseGo), fill: true,
+            hint: "Leave blank to use immich-go.exe next to this app, or immich-go from PATH.", bottom: 0);
+        AddBodyRow(engineBody, engineTable, 0);
+        AddCard(stack, engine);
     }
 
-    private void BuildFoldersTab(TabPage tab)
+    private void BuildFoldersPage(TableLayoutPanel stack)
     {
-        var layout = Grid(2, 9, 150);
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        layout.Controls.Add(Label("Source folders:"), 0, 0);
-        layout.Controls.Add(new Label(), 1, 0);
+        var folders = MakeCard("Source folders", "Each folder is backed up independently with its own last-success timestamp.", out var foldersBody);
 
         _foldersList = new ListBox
         {
             Dock = DockStyle.Fill,
             SelectionMode = SelectionMode.MultiExtended,
             IntegralHeight = false,
-            BorderStyle = BorderStyle.Fixed3D
+            BorderStyle = BorderStyle.None,
+            BackColor = InputFill,
+            ForeColor = UiPalette.Ink,
+            Font = UiFonts.Text(10f),
+            ItemHeight = 25
         };
         _foldersList.SelectedIndexChanged += (_, _) => ValidateFolders();
-        layout.Controls.Add(_foldersList, 1, 1);
+        var listFrame = new FieldFrame { Height = 188, Padding = new Padding(8, 8, 8, 8), Margin = new Padding(0) };
+        _foldersList.Enter += (_, _) => listFrame.FocusedState = true;
+        _foldersList.Leave += (_, _) => listFrame.FocusedState = false;
+        listFrame.Controls.Add(_foldersList);
+        AddBodyRow(foldersBody, listFrame, 10);
 
-        layout.Controls.Add(Label("Add folder:"), 0, 2);
-        _newFolderBox = new TextBox { Dock = DockStyle.Fill };
-        var browseFolder = new Button { Text = "Browse...", Width = 80 };
+        _newFolderBox = MakeText("Add a folder path...");
+        var browseFolder = Ui.Button("Browse", ButtonKind.Secondary, 88, 38);
         browseFolder.Click += (_, _) =>
         {
             using var fbd = new FolderBrowserDialog();
             if (fbd.ShowDialog() == DialogResult.OK) _newFolderBox.Text = fbd.SelectedPath;
         };
-        layout.Controls.Add(RowWithTrailingControl(_newFolderBox, browseFolder), 1, 2);
-
-        layout.Controls.Add(new Label(), 0, 3);
-        var addRow = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, Dock = DockStyle.Fill };
-        var addBtn = new Button { Text = "Add to list", Width = 110, Height = 30 };
-        addBtn.Click += (_, _) =>
+        var addBtn = Ui.Button("Add", ButtonKind.Primary, 76, 38);
+        addBtn.Click += (_, _) => AddFolderFromBox();
+        _newFolderBox.KeyDown += (_, e) =>
         {
-            var path = _newFolderBox.Text?.Trim();
-            if (!string.IsNullOrEmpty(path) && !_foldersList.Items.Contains(path))
-            {
-                _foldersList.Items.Add(path);
-                _newFolderBox.Clear();
-                ValidateFolders();
-            }
+            if (e.KeyCode == Keys.Enter) { AddFolderFromBox(); e.SuppressKeyPress = true; }
         };
-        var removeBtn = new Button { Text = "Remove selected", Width = 130, Height = 30 };
+        var addRow = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 3, RowCount = 1, BackColor = UiPalette.Card, Margin = new Padding(0)
+        };
+        addRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        addRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        addRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var newFolderFrame = Ui.WrapInput(_newFolderBox);
+        newFolderFrame.Dock = DockStyle.Fill;
+        newFolderFrame.Margin = new Padding(0, 0, 8, 0);
+        addRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        browseFolder.Margin = new Padding(0, 0, 8, 0);
+        addBtn.Margin = new Padding(0);
+        addRow.Controls.Add(newFolderFrame, 0, 0);
+        addRow.Controls.Add(browseFolder, 1, 0);
+        addRow.Controls.Add(addBtn, 2, 0);
+        AddBodyRow(foldersBody, addRow, 10);
+
+        var actions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = UiPalette.Card, Margin = new Padding(0)
+        };
+        var removeBtn = Ui.Button("Remove selected", ButtonKind.Secondary, 132, 34);
+        removeBtn.Margin = new Padding(0, 0, 8, 0);
         removeBtn.Click += (_, _) =>
         {
             var selected = _foldersList.SelectedItems.Cast<object>().ToList();
             foreach (var item in selected) _foldersList.Items.Remove(item);
             ValidateFolders();
         };
-        var validateBtn = new Button { Text = "Validate", Width = 90, Height = 30 };
+        var validateBtn = Ui.Button("Validate", ButtonKind.Ghost, 86, 34);
+        validateBtn.Margin = new Padding(0);
         validateBtn.Click += (_, _) => ValidateFolders();
-        addRow.Controls.Add(addBtn);
-        addRow.Controls.Add(removeBtn);
-        addRow.Controls.Add(validateBtn);
-        layout.Controls.Add(addRow, 1, 3);
+        actions.Controls.Add(removeBtn);
+        actions.Controls.Add(validateBtn);
+        AddBodyRow(foldersBody, actions, 6);
 
-        layout.Controls.Add(new Label(), 0, 4);
-        _folderValidationLabel = new Label { Dock = DockStyle.Fill, ForeColor = System.Drawing.Color.DimGray, AutoSize = false };
-        layout.Controls.Add(_folderValidationLabel, 1, 4);
-
-        layout.Controls.Add(Label("Concurrent processes:"), 0, 5);
-        _processesBox = new NumericUpDown { Minimum = 1, Maximum = 32, Value = 3, Dock = DockStyle.Left, Width = 80 };
-        layout.Controls.Add(_processesBox, 1, 5);
-
-        layout.Controls.Add(Label("Tasks per process:"), 0, 6);
-        _concurrencyBox = new NumericUpDown { Minimum = 1, Maximum = 20, Value = 4, Dock = DockStyle.Left, Width = 80 };
-        layout.Controls.Add(_concurrencyBox, 1, 6);
-
-        layout.Controls.Add(Label("Days back (first run):"), 0, 7);
-        _daysBackBox = new NumericUpDown { Minimum = 1, Maximum = 3650, Value = 30, Dock = DockStyle.Left, Width = 80 };
-        layout.Controls.Add(_daysBackBox, 1, 7);
-
-        var help = new Label
+        _folderValidationLabel = new Label
         {
-            Dock = DockStyle.Fill,
-            Text = "Notes:\n" +
-                   " - \u2018Concurrent processes\u2019 = how many immich-go processes run at once (one per source folder).\n" +
-                   " - \u2018Tasks per process\u2019 = immich-go --concurrent-tasks within a single process (1-20).\n" +
-                   " - Uploads are deduplicated server-side by immich-go (SHA-1); unchanged files are skipped automatically.\n" +
-                   " - Days-back is only used when a folder has no prior successful run recorded.",
-            ForeColor = System.Drawing.Color.DimGray
+            AutoSize = true,
+            Font = UiFonts.Text(9f),
+            ForeColor = UiPalette.Muted,
+            BackColor = UiPalette.Card,
+            MaximumSize = new Size(700, 0),
+            Margin = new Padding(0),
+            UseMnemonic = false
         };
-        layout.Controls.Add(help, 1, 8);
+        AddBodyRow(foldersBody, _folderValidationLabel, 0);
+        AddCard(stack, folders);
 
-        tab.Controls.Add(layout);
+        _processesBox = MakeNumeric(1, 32, 3);
+        _concurrencyBox = MakeNumeric(1, 20, 4);
+        _daysBackBox = MakeNumeric(1, 3650, 7);
+        var concurrency = MakeCard("Concurrency & history", "Two independent knobs: folder-level process parallelism and per-process tasks.", out var concurrencyBody);
+        var concurrencyTable = FormTable();
+        AddFormRow(concurrencyTable, "Parallel processes", Ui.WrapInput(_processesBox), fill: false, width: 132,
+            hint: "How many immich-go processes may run at once (one per source folder).");
+        AddFormRow(concurrencyTable, "Tasks per process", Ui.WrapInput(_concurrencyBox), fill: false, width: 132,
+            hint: "Passed as --concurrent-tasks to each immich-go process (1–20).");
+        AddFormRow(concurrencyTable, "Days back on first run", Ui.WrapInput(_daysBackBox), fill: false, width: 132,
+            hint: "Only used for a folder that has no recorded successful run yet.", bottom: 0);
+        AddBodyRow(concurrencyBody, concurrencyTable, 0);
+        AddCard(stack, concurrency);
     }
 
-    private void BuildFlagsTab(TabPage tab)
+    private void BuildOptionsPage(TableLayoutPanel stack)
     {
-        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        var org = MakeCard("Organization", "Simple upload options. Left at their values, immich-go applies its own defaults where supported.", out var orgBody);
+        var orgTable = FormTable();
+        _folderAsAlbumCombo = MakeCombo(AppConfig.AlbumChoices, width: 250);
+        _intoAlbumBox = MakeText("e.g. Family Archive");
+        _manageBurstCombo = MakeCombo(AppConfig.BurstChoices, width: 250);
+        _manageRawJpegCombo = MakeCombo(AppConfig.RawJpegChoices, width: 250);
+        _manageHeicJpegCombo = MakeCombo(AppConfig.HeicJpegChoices, width: 250);
+        AddFormRow(orgTable, "Album organization", Ui.WrapInput(_folderAsAlbumCombo), fill: false, width: 252);
+        AddFormRow(orgTable, "Put all into album", Ui.WrapInput(_intoAlbumBox));
+        AddFormRow(orgTable, "Burst photos", Ui.WrapInput(_manageBurstCombo), fill: false, width: 252);
+        AddFormRow(orgTable, "RAW + JPEG pairs", Ui.WrapInput(_manageRawJpegCombo), fill: false, width: 252);
+        AddFormRow(orgTable, "HEIC + JPEG pairs", Ui.WrapInput(_manageHeicJpegCombo), fill: false, width: 252, bottom: 0);
+        AddBodyRow(orgBody, orgTable, 0);
+        AddCard(stack, org);
 
-        var stack = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Padding = new Padding(8)
-        };
-
-        // ── Simple options (always visible, like immich-go-gui) ──
-        var simple = Group("Source & organization", 6);
-        simple.Controls.Add(Label("Album organization:"), 0, 0);
-        _folderAsAlbumCombo = Combo(AppConfig.AlbumChoices);
-        simple.Controls.Add(_folderAsAlbumCombo, 1, 0);
-        simple.Controls.Add(Label("Put all into album:"), 0, 1);
-        _intoAlbumBox = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "e.g. Family Archive" };
-        simple.Controls.Add(_intoAlbumBox, 1, 1);
-        simple.Controls.Add(Label("Burst photos:"), 0, 2);
-        _manageBurstCombo = Combo(AppConfig.BurstChoices);
-        simple.Controls.Add(_manageBurstCombo, 1, 2);
-        simple.Controls.Add(Label("RAW + JPEG pairs:"), 0, 3);
-        _manageRawJpegCombo = Combo(AppConfig.RawJpegChoices);
-        simple.Controls.Add(_manageRawJpegCombo, 1, 3);
-        simple.Controls.Add(Label("HEIC + JPEG pairs:"), 0, 4);
-        _manageHeicJpegCombo = Combo(AppConfig.HeicJpegChoices);
-        simple.Controls.Add(_manageHeicJpegCombo, 1, 4);
-        simple.Controls.Add(new Label
-        {
-            Text = "immich-go defaults apply for any option left at its default value.",
-            ForeColor = System.Drawing.Color.DimGray,
-            AutoSize = true
-        }, 1, 5);
-        stack.Controls.Add((Control)simple.Tag!);
-
-        // ── Advanced options ──
-        var advanced = Group("Advanced options", 18);
-
-        advanced.Controls.Add(Label("Behavior:"), 0, 0);
-        var behavior = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoSize = true };
-        _recursiveCheck = Check("Scan subdirectories (recursive)");
-        _dateFromNameCheck = Check("Use date from filename");
-        _ignoreSidecarCheck = Check("Ignore sidecar files");
-        _epsonFastFotoCheck = Check("Manage Epson FastFoto");
-        _folderAsTagsCheck = Check("Folder names as tags");
-        _sessionTagCheck = Check("Session tag");
-        _apiTraceCheck = Check("API trace");
-        behavior.Controls.AddRange(new Control[]
-        {
-            _recursiveCheck, _dateFromNameCheck, _ignoreSidecarCheck,
-            _epsonFastFotoCheck, _folderAsTagsCheck, _sessionTagCheck, _apiTraceCheck
-        });
-        advanced.Controls.Add(behavior, 1, 0);
-
-        advanced.Controls.Add(Label("Safety:"), 0, 1);
-        var safety = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoSize = true };
-        _skipSslCheck = Check("Skip SSL verification");
-        _overwriteCheck = Check("Overwrite existing assets");
-        _dryRunCheck = Check("Dry run (no upload)");
-        _pauseJobsCheck = Check("Pause Immich jobs (needs admin key)");
+        var behavior = MakeCard("Behavior & safety", "Advanced switches are emitted only when they differ from immich-go defaults.", out var behaviorBody);
+        _recursiveCheck = Ui.Switch("Scan subdirectories (recursive)", UiPalette.Card);
+        _dateFromNameCheck = Ui.Switch("Use date from filename", UiPalette.Card);
+        _ignoreSidecarCheck = Ui.Switch("Ignore sidecar files", UiPalette.Card);
+        _epsonFastFotoCheck = Ui.Switch("Manage Epson FastFoto", UiPalette.Card);
+        _folderAsTagsCheck = Ui.Switch("Folder names as tags", UiPalette.Card);
+        _sessionTagCheck = Ui.Switch("Session tag", UiPalette.Card);
+        _apiTraceCheck = Ui.Switch("API trace", UiPalette.Card);
+        _skipSslCheck = Ui.Switch("Skip SSL verification", UiPalette.Card);
+        _overwriteCheck = Ui.Switch("Overwrite existing assets", UiPalette.Card);
+        _dryRunCheck = Ui.Switch("Dry run (no upload)", UiPalette.Card);
+        _pauseJobsCheck = Ui.Switch("Pause Immich jobs (needs admin key)", UiPalette.Card);
         _pauseJobsCheck.CheckedChanged += (_, _) => UpdatePauseAvailability();
-        _pauseJobsHint = new Label { AutoSize = true, ForeColor = System.Drawing.Color.DimGray, Margin = new Padding(8, 6, 0, 0) };
-        safety.Controls.AddRange(new Control[] { _skipSslCheck, _overwriteCheck, _dryRunCheck, _pauseJobsCheck, _pauseJobsHint });
-        advanced.Controls.Add(safety, 1, 1);
+        AddBodyRow(behaviorBody, SwitchGrid(
+            _recursiveCheck, _dateFromNameCheck, _ignoreSidecarCheck, _epsonFastFotoCheck,
+            _folderAsTagsCheck, _sessionTagCheck, _apiTraceCheck, _skipSslCheck,
+            _overwriteCheck, _dryRunCheck, _pauseJobsCheck), 6);
+        _pauseJobsHint = Ui.Label("", 8.5f, color: UiPalette.Muted, backColor: UiPalette.Card);
+        AddBodyRow(behaviorBody, _pauseJobsHint, 0);
+        AddCard(stack, behavior);
 
-        advanced.Controls.Add(Label("Device UUID:"), 0, 2);
-        _deviceUuidBox = new TextBox { Dock = DockStyle.Left, Width = 260 };
-        advanced.Controls.Add(_deviceUuidBox, 1, 2);
+        var naming = MakeCard("Naming & time", "Advanced flag values for device identity, time zone, and error handling.", out var namingBody);
+        var namingTable = FormTable();
+        _deviceUuidBox = MakeText();
+        _timeZoneBox = MakeText("UTC or America/New_York");
+        _albumPathJoinerBox = MakeText(" / ");
+        _onErrorsCombo = MakeCombo(new[] { "continue", "stop", "0", "1", "5", "10" }, editable: true, width: 180);
+        _clientTimeoutBox = MakeNumeric(1, 1440, 60);
+        AddFormRow(namingTable, "Device UUID", Ui.WrapInput(_deviceUuidBox));
+        AddFormRow(namingTable, "Time zone", Ui.WrapInput(_timeZoneBox), hint: "Examples: UTC or America/New_York. Blank uses immich-go's default.");
+        AddFormRow(namingTable, "Album path joiner", Ui.WrapInput(_albumPathJoinerBox), fill: false, width: 252);
+        AddFormRow(namingTable, "On errors", Ui.WrapInput(_onErrorsCombo), fill: false, width: 200,
+            hint: "continue, stop, or a maximum error count.");
+        AddFormRow(namingTable, "Client timeout (minutes)", Ui.WrapInput(_clientTimeoutBox), fill: false, width: 132, bottom: 0);
+        AddBodyRow(namingBody, namingTable, 0);
+        AddCard(stack, naming);
 
-        advanced.Controls.Add(Label("Time zone:"), 0, 3);
-        _timeZoneBox = new TextBox { Dock = DockStyle.Left, Width = 260, PlaceholderText = "UTC or America/New_York" };
-        advanced.Controls.Add(_timeZoneBox, 1, 3);
-
-        advanced.Controls.Add(Label("Album path joiner:"), 0, 4);
-        _albumPathJoinerBox = new TextBox { Dock = DockStyle.Left, Width = 120, PlaceholderText = " / " };
-        advanced.Controls.Add(_albumPathJoinerBox, 1, 4);
-
-        advanced.Controls.Add(Label("On errors:"), 0, 5);
-        _onErrorsCombo = Combo(new[] { "continue", "stop", "0", "1", "5", "10" }, editable: true);
-        advanced.Controls.Add(_onErrorsCombo, 1, 5);
-
-        advanced.Controls.Add(Label("Client timeout (minutes):"), 0, 6);
-        _clientTimeoutBox = new NumericUpDown { Minimum = 1, Maximum = 1440, Value = 60, Dock = DockStyle.Left, Width = 80 };
-        advanced.Controls.Add(_clientTimeoutBox, 1, 6);
-
-        advanced.Controls.Add(Label("Include extensions:"), 0, 7);
-        _includeExtBox = new TextBox { Dock = DockStyle.Left, Width = 260, PlaceholderText = ".jpg,.heic,.mp4" };
-        advanced.Controls.Add(_includeExtBox, 1, 7);
-
-        advanced.Controls.Add(Label("Exclude extensions:"), 0, 8);
-        _excludeExtBox = new TextBox { Dock = DockStyle.Left, Width = 260, PlaceholderText = ".thm,.xmp" };
-        advanced.Controls.Add(_excludeExtBox, 1, 8);
-
-        advanced.Controls.Add(Label("Media type:"), 0, 9);
-        _includeTypeCombo = Combo(AppConfig.IncludeTypeChoices);
-        advanced.Controls.Add(_includeTypeCombo, 1, 9);
-
-        advanced.Controls.Add(Label("Log level:"), 0, 10);
-        _logLevelCombo = Combo(new[] { "", "INFO", "DEBUG", "WARN", "ERROR" });
-        advanced.Controls.Add(_logLevelCombo, 1, 10);
-
-        advanced.Controls.Add(Label("Skip file patterns:"), 0, 11);
+        var filters = MakeCard("Filters & logging", "Extension filters, media type, skip patterns, and custom tags.", out var filtersBody);
+        var filtersTable = FormTable();
+        _includeExtBox = MakeText(".jpg,.heic,.mp4");
+        _excludeExtBox = MakeText(".thm,.xmp");
+        _includeTypeCombo = MakeCombo(AppConfig.IncludeTypeChoices, width: 180);
+        _logLevelCombo = MakeCombo(new[] { "", "INFO", "DEBUG", "WARN", "ERROR" }, width: 180);
         _banFilesBox = new TextBox
         {
-            Dock = DockStyle.Fill,
             Multiline = true,
-            Height = 56,
             ScrollBars = ScrollBars.Vertical,
-            PlaceholderText = "@eaDir/\n.DS_Store"
+            PlaceholderText = "@eaDir/\n.DS_Store",
+            Font = UiFonts.Text(10f),
+            ForeColor = UiPalette.Ink,
+            BackColor = InputFill,
+            BorderStyle = BorderStyle.None,
+            Margin = new Padding(0)
         };
-        advanced.Controls.Add(_banFilesBox, 1, 11);
-
-        advanced.Controls.Add(Label("Custom tags:"), 0, 12);
-        _tagsBox = new TextBox { Dock = DockStyle.Left, Width = 260, PlaceholderText = "vacation, family/reunion" };
-        advanced.Controls.Add(_tagsBox, 1, 12);
-
-        advanced.Controls.Add(new Label
-        {
-            Text = "Advanced options are emitted only when enabled. Booleans that default to true upstream " +
-                   "(recursive, date-from-name) emit an explicit =false when turned off.",
-            ForeColor = System.Drawing.Color.DimGray,
-            AutoSize = true
-        }, 1, 13);
-        stack.Controls.Add((Control)advanced.Tag!);
-
-        scroll.Controls.Add(stack);
-        tab.Controls.Add(scroll);
+        _tagsBox = MakeText("vacation, family/reunion");
+        AddFormRow(filtersTable, "Include extensions", Ui.WrapInput(_includeExtBox));
+        AddFormRow(filtersTable, "Exclude extensions", Ui.WrapInput(_excludeExtBox));
+        AddFormRow(filtersTable, "Media type", Ui.WrapInput(_includeTypeCombo), fill: false, width: 200);
+        AddFormRow(filtersTable, "Log level", Ui.WrapInput(_logLevelCombo), fill: false, width: 200, hint: "Blank leaves immich-go's default log level in place.");
+        AddFormRow(filtersTable, "Skip file patterns", Ui.WrapInput(_banFilesBox, 84, 8, 11), fill: true, hint: "One pattern per line.");
+        AddFormRow(filtersTable, "Custom tags", Ui.WrapInput(_tagsBox), hint: "Comma-separated; each becomes a --tag entry.", bottom: 0);
+        AddBodyRow(filtersBody, filtersTable, 0);
+        AddCard(stack, filters);
     }
 
-    private void BuildScheduleTab(TabPage tab)
+    private void BuildSchedulePage(TableLayoutPanel stack)
     {
-        var layout = Grid(2, 8, 200);
-        for (int i = 0; i < 8; i++) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        var weekly = MakeCard("Weekly incremental scan", "Uploads changes since each folder's last successful run.", out var weeklyBody);
+        var weeklyTable = FormTable();
+        _weeklyEnabledCheck = Ui.Switch("Enabled", UiPalette.Card);
+        _weeklyDayCombo = MakeCombo(Enum.GetNames(typeof(DayOfWeek)), width: 180);
+        AddFormRow(weeklyTable, "Weekly scan", _weeklyEnabledCheck, fill: false,
+            hint: null);
+        AddFormRow(weeklyTable, "Day", Ui.WrapInput(_weeklyDayCombo), fill: false, width: 200);
+        AddFormRow(weeklyTable, "Time", TimeRow(out _weeklyHourBox, out _weeklyMinuteBox, 3, 0), fill: false, width: 250, bottom: 0);
+        AddBodyRow(weeklyBody, weeklyTable, 0);
+        AddCard(stack, weekly);
 
-        layout.Controls.Add(Label("Weekly incremental scan:"), 0, 0);
-        _weeklyEnabledCheck = new CheckBox { Text = "Enabled", AutoSize = true, Dock = DockStyle.Left };
-        layout.Controls.Add(_weeklyEnabledCheck, 1, 0);
+        var monthly = MakeCard("Monthly full rescan", "Scans every folder from scratch, even unchanged files.", out var monthlyBody);
+        var monthlyTable = FormTable();
+        _monthlyEnabledCheck = Ui.Switch("Enabled (also auto-full after 30 days)", UiPalette.Card);
+        _monthlyDayBox = MakeNumeric(1, 28, 1);
+        AddFormRow(monthlyTable, "Monthly rescan", _monthlyEnabledCheck, fill: false);
+        AddFormRow(monthlyTable, "Day (1–28)", Ui.WrapInput(_monthlyDayBox), fill: false, width: 132);
+        AddFormRow(monthlyTable, "Time", TimeRow(out _monthlyHourBox, out _monthlyMinuteBox, 4, 0), fill: false, width: 250, bottom: 0);
+        AddBodyRow(monthlyBody, monthlyTable, 0);
+        AddCard(stack, monthly);
 
-        layout.Controls.Add(Label("Weekly day:"), 0, 1);
-        _weeklyDayCombo = new ComboBox { Dock = DockStyle.Left, Width = 150, DropDownStyle = ComboBoxStyle.DropDownList };
-        foreach (DayOfWeek d in Enum.GetValues(typeof(DayOfWeek))) _weeklyDayCombo.Items.Add(d);
-        layout.Controls.Add(_weeklyDayCombo, 1, 1);
-
-        layout.Controls.Add(Label("Weekly time:"), 0, 2);
-        layout.Controls.Add(TimeRow(out _weeklyHourBox, out _weeklyMinuteBox, 3, 0), 1, 2);
-
-        layout.Controls.Add(Label("Monthly full rescan:"), 0, 3);
-        _monthlyEnabledCheck = new CheckBox { Text = "Enabled (also auto-full after 30 days)", AutoSize = true, Dock = DockStyle.Left };
-        layout.Controls.Add(_monthlyEnabledCheck, 1, 3);
-
-        layout.Controls.Add(Label("Monthly day (1-28):"), 0, 4);
-        _monthlyDayBox = new NumericUpDown { Minimum = 1, Maximum = 28, Value = 1, Dock = DockStyle.Left, Width = 80 };
-        layout.Controls.Add(_monthlyDayBox, 1, 4);
-
-        layout.Controls.Add(Label("Monthly time:"), 0, 5);
-        layout.Controls.Add(TimeRow(out _monthlyHourBox, out _monthlyMinuteBox, 4, 0), 1, 5);
-
-        layout.Controls.Add(Label("Real-time watcher:"), 0, 6);
-        var watcherRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight };
-        _watcherEnabledCheck = new CheckBox { Text = "Watch folders for new/changed media", AutoSize = true };
-        _watcherDebounceBox = new NumericUpDown { Minimum = 1, Maximum = 3600, Value = 30, Width = 70, Margin = new Padding(12, 2, 4, 0) };
-        watcherRow.Controls.Add(_watcherEnabledCheck);
-        watcherRow.Controls.Add(_watcherDebounceBox);
-        watcherRow.Controls.Add(new Label { Text = "seconds debounce", AutoSize = true, Margin = new Padding(2, 6, 0, 0) });
-        layout.Controls.Add(watcherRow, 1, 6);
-
-        layout.Controls.Add(new Label
-        {
-            Text = "The watcher batches changes within a fixed window, then runs a targeted upload of only the affected folders.",
-            ForeColor = System.Drawing.Color.DimGray,
-            AutoSize = true
-        }, 1, 7);
-
-        tab.Controls.Add(layout);
+        var watcher = MakeCard("Real-time watcher", "Batches changes in a fixed window, then uploads only the affected folders.", out var watcherBody);
+        var watcherTable = FormTable();
+        _watcherEnabledCheck = Ui.Switch("Watch folders for new or changed media", UiPalette.Card);
+        _watcherDebounceBox = MakeNumeric(1, 3600, 30);
+        AddFormRow(watcherTable, "Real-time watcher", _watcherEnabledCheck, fill: false);
+        AddFormRow(watcherTable, "Debounce (seconds)", Ui.WrapInput(_watcherDebounceBox), fill: false, width: 132, bottom: 0,
+            hint: "Fixed window; later files do not reset the timer.");
+        AddBodyRow(watcherBody, watcherTable, 0);
+        AddCard(stack, watcher);
     }
 
-    private void BuildStartupTab(TabPage tab)
+    private void BuildStartupPage(TableLayoutPanel stack)
     {
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(12) };
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        var startup = MakeCard("Windows startup", "Keep the tray helper ready after you sign in.", out var startupBody);
+        var startupTable = FormTable();
+        _autostartCheck = Ui.Switch("Launch Immich Uploader when Windows starts", UiPalette.Card);
+        _startMinimizedCheck = Ui.Switch("Start minimized to the system tray", UiPalette.Card);
+        AddFormRow(startupTable, "Autostart", _autostartCheck, fill: false);
+        AddFormRow(startupTable, "Startup window", _startMinimizedCheck, fill: false,
+            hint: "When enabled, the Windows startup launch stays in the tray. Launching the app yourself still opens this window.", bottom: 4);
+        var repair = Ui.Label("The Windows startup entry is verified and repaired on every launch, so moving the app cannot silently break autostart.", 8.5f, color: UiPalette.Muted, backColor: UiPalette.Card);
+        repair.MaximumSize = new Size(700, 0);
+        repair.Margin = new Padding(0, 4, 0, 0);
+        startupTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        startupTable.Controls.Add(repair, 1, startupTable.RowCount++);
+        AddBodyRow(startupBody, startupTable, 0);
+        AddCard(stack, startup);
 
-        _autostartCheck = new CheckBox { Text = "Launch Immich Uploader when Windows starts", AutoSize = true };
-        layout.Controls.Add(_autostartCheck, 0, 0);
-
-        _startMinimizedCheck = new CheckBox { Text = "Start minimized to the system tray", AutoSize = true };
-        layout.Controls.Add(_startMinimizedCheck, 0, 1);
-
-        layout.Controls.Add(new Label { Text = "Log folder:", AutoSize = true, Margin = new Padding(0, 12, 0, 4) }, 0, 2);
-
-        _logDirBox = new TextBox { Dock = DockStyle.Fill };
-        var browseLog = new Button { Text = "Browse...", Width = 80 };
+        var logs = MakeCard("Logs", "Per-run logs include immich-go stdout and stderr.", out var logsBody);
+        _logDirBox = MakeText();
+        var browseLog = Ui.Button("Browse", ButtonKind.Secondary, 88, 38);
         browseLog.Click += (_, _) =>
         {
             using var fbd = new FolderBrowserDialog();
             if (fbd.ShowDialog() == DialogResult.OK) _logDirBox.Text = fbd.SelectedPath;
         };
-        var logPanel = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Top, Height = 40 };
-        logPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        logPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
-        logPanel.Controls.Add(_logDirBox, 0, 0);
-        logPanel.Controls.Add(browseLog, 1, 0);
-        layout.Controls.Add(logPanel, 0, 3);
+        var logsTable = FormTable();
+        AddFormRow(logsTable, "Log folder", TrailingRow(Ui.WrapInput(_logDirBox), browseLog), fill: true,
+            hint: "Leave blank to keep Logs next to ImmichUploader.exe.", bottom: 0);
+        AddBodyRow(logsBody, logsTable, 0);
+        AddCard(stack, logs);
+    }
 
-        layout.Controls.Add(new Label(), 0, 4);
-        layout.Controls.Add(new Label(), 0, 5);
+    private static Control TrailingRow(Control main, Control trailing)
+    {
+        var row = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = UiPalette.Card,
+            Margin = new Padding(0),
+            Padding = new Padding(0)
+        };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        main.Margin = new Padding(0, 0, 8, 0);
+        main.Dock = DockStyle.Fill;
+        trailing.BackColor = UiPalette.Card;
+        trailing.Margin = new Padding(0, trailing is SwitchCheck ? 5 : 0, 0, 0);
+        trailing.Dock = DockStyle.None;
+        trailing.Anchor = AnchorStyles.Left;
+        row.Controls.Add(main, 0, 0);
+        row.Controls.Add(trailing, 1, 0);
+        return row;
+    }
 
-        tab.Controls.Add(layout);
+    private static Control TimeRow(out NumericUpDown hour, out NumericUpDown minute, int hourValue, int minuteValue)
+    {
+        var panel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = UiPalette.Card,
+            Margin = new Padding(0)
+        };
+        hour = MakeNumeric(0, 23, hourValue);
+        minute = MakeNumeric(0, 59, minuteValue);
+        var hourFrame = Ui.WrapInput(hour);
+        hourFrame.Width = 94;
+        hourFrame.Margin = new Padding(0, 0, 0, 0);
+        var colon = Ui.Label(":", 10f, color: UiPalette.Muted, backColor: UiPalette.Card);
+        colon.Margin = new Padding(7, 6, 7, 0);
+        var minuteFrame = Ui.WrapInput(minute);
+        minuteFrame.Width = 94;
+        minuteFrame.Margin = new Padding(0);
+        panel.Controls.Add(hourFrame);
+        panel.Controls.Add(colon);
+        panel.Controls.Add(minuteFrame);
+        return panel;
+    }
+
+    // ── Small control factories ────────────────────────────────
+
+    private static TextBox MakeText(string? placeholder = null, bool password = false) => new()
+    {
+        Font = UiFonts.Text(10f),
+        ForeColor = UiPalette.Ink,
+        BackColor = InputFill,
+        BorderStyle = BorderStyle.None,
+        PlaceholderText = placeholder ?? "",
+        UseSystemPasswordChar = password,
+        Margin = new Padding(0)
+    };
+
+    private static ComboBox MakeCombo(IEnumerable<string> items, bool editable = false, int width = 210)
+    {
+        var combo = new ComboBox
+        {
+            Font = UiFonts.Text(10f),
+            ForeColor = UiPalette.Ink,
+            BackColor = InputFill,
+            FlatStyle = FlatStyle.Flat,
+            DropDownStyle = editable ? ComboBoxStyle.DropDown : ComboBoxStyle.DropDownList,
+            Width = width,
+            Margin = new Padding(0)
+        };
+        combo.Items.AddRange(items.Cast<object>().ToArray());
+        return combo;
+    }
+
+    private static NumericUpDown MakeNumeric(decimal minimum, decimal maximum, decimal value, int width = 110) => new()
+    {
+        Minimum = minimum,
+        Maximum = maximum,
+        Value = Math.Clamp(value, minimum, maximum),
+        Font = UiFonts.Text(10f),
+        ForeColor = UiPalette.Ink,
+        BackColor = InputFill,
+        BorderStyle = BorderStyle.FixedSingle,
+        Width = width,
+        TextAlign = HorizontalAlignment.Left,
+        Margin = new Padding(0)
+    };
+
+    private void AddFolderFromBox()
+    {
+        var path = _newFolderBox.Text?.Trim();
+        if (string.IsNullOrEmpty(path)) return;
+        if (!_foldersList.Items.Cast<string>().Any(f => f.Equals(path, StringComparison.OrdinalIgnoreCase)))
+            _foldersList.Items.Add(path);
+        _newFolderBox.Clear();
+        ValidateFolders();
     }
 
     // ── Load / Apply ───────────────────────────────────────────
@@ -514,7 +753,7 @@ public sealed class SettingsPanel : UserControl
         _tagsBox.Text = cfg.Tags;
 
         _weeklyEnabledCheck.Checked = cfg.WeeklyEnabled;
-        _weeklyDayCombo.SelectedItem = cfg.WeeklyDay;
+        _weeklyDayCombo.SelectedItem = cfg.WeeklyDay.ToString();
         _weeklyHourBox.Value = Math.Clamp(cfg.WeeklyHour, 0, 23);
         _weeklyMinuteBox.Value = Math.Clamp(cfg.WeeklyMinute, 0, 59);
         _monthlyEnabledCheck.Checked = cfg.MonthlyEnabled;
@@ -574,7 +813,7 @@ public sealed class SettingsPanel : UserControl
         cfg.Tags = _tagsBox.Text.Trim();
 
         cfg.WeeklyEnabled = _weeklyEnabledCheck.Checked;
-        if (_weeklyDayCombo.SelectedItem is DayOfWeek day) cfg.WeeklyDay = day;
+        if (_weeklyDayCombo.SelectedItem is string day && Enum.TryParse<DayOfWeek>(day, out var parsed)) cfg.WeeklyDay = parsed;
         cfg.WeeklyHour = (int)_weeklyHourBox.Value;
         cfg.WeeklyMinute = (int)_weeklyMinuteBox.Value;
         cfg.MonthlyEnabled = _monthlyEnabledCheck.Checked;
@@ -589,16 +828,12 @@ public sealed class SettingsPanel : UserControl
         cfg.LogDir = _logDirBox.Text.Trim();
 
         cfg.Normalize();
+    }
 
-        if (cfg.LaunchOnWindowsStartup != _initialAutostart)
-        {
-            AutostartChanged = true;
-            try { AutoStart.Apply(cfg.LaunchOnWindowsStartup); }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Could not update Windows autostart: {ex.Message}", "Immich Uploader", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-        }
+    /// <summary>Keep the watcher switch in sync when it is toggled outside settings.</summary>
+    public void SyncWatcherEnabled(bool enabled)
+    {
+        if (_watcherEnabledCheck.Checked != enabled) _watcherEnabledCheck.Checked = enabled;
     }
 
     private bool HasAdminKey => !string.IsNullOrWhiteSpace(_adminKeyBox.Text);
@@ -610,13 +845,13 @@ public sealed class SettingsPanel : UserControl
         if (!hasKey)
         {
             _pauseJobsCheck.Checked = false;
-            _pauseJobsHint.Text = "Requires an Admin API key (Server tab).";
-            _pauseJobsHint.ForeColor = System.Drawing.Color.Firebrick;
+            _pauseJobsHint.Text = "Requires an Admin API key on the Connection page.";
+            _pauseJobsHint.ForeColor = UiPalette.Bad;
         }
         else
         {
-            _pauseJobsHint.Text = "Uses the Admin API key to pause Immich jobs.";
-            _pauseJobsHint.ForeColor = System.Drawing.Color.DimGray;
+            _pauseJobsHint.Text = "Uses the Admin API key to pause Immich background jobs during an upload.";
+            _pauseJobsHint.ForeColor = UiPalette.Muted;
         }
     }
 
@@ -626,8 +861,8 @@ public sealed class SettingsPanel : UserControl
         var folders = _foldersList.Items.Cast<string>().ToList();
         if (folders.Count == 0)
         {
-            _folderValidationLabel.Text = "No source folders configured.";
-            _folderValidationLabel.ForeColor = System.Drawing.Color.Firebrick;
+            _folderValidationLabel.Text = "No source folders configured yet.";
+            _folderValidationLabel.ForeColor = UiPalette.Bad;
             return false;
         }
 
@@ -641,7 +876,7 @@ public sealed class SettingsPanel : UserControl
         if (missing.Count == 0 && duplicates.Count == 0)
         {
             _folderValidationLabel.Text = $"All {folders.Count} folder(s) exist.";
-            _folderValidationLabel.ForeColor = System.Drawing.Color.SeaGreen;
+            _folderValidationLabel.ForeColor = UiPalette.Good;
             return true;
         }
 
@@ -649,77 +884,7 @@ public sealed class SettingsPanel : UserControl
         if (missing.Count > 0) parts.Add($"missing: {string.Join("; ", missing)}");
         if (duplicates.Count > 0) parts.Add($"duplicates: {string.Join("; ", duplicates)}");
         _folderValidationLabel.Text = string.Join(" | ", parts);
-        _folderValidationLabel.ForeColor = System.Drawing.Color.Firebrick;
+        _folderValidationLabel.ForeColor = UiPalette.Bad;
         return false;
-    }
-
-    // ── Small UI helpers ───────────────────────────────────────
-
-    private static TableLayoutPanel Grid(int columns, int rows, int labelWidth)
-    {
-        var layout = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = columns,
-            RowCount = rows,
-            Padding = new Padding(12)
-        };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, labelWidth));
-        for (int i = 1; i < columns; i++) layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        return layout;
-    }
-
-    private static TableLayoutPanel Group(string title, int rows)
-    {
-        var group = new GroupBox { Text = title, Width = 660, Padding = new Padding(10) };
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = rows };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < rows; i++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        group.Height = 24 + rows * 36;
-        group.Controls.Add(layout);
-        // The grid carries its titled GroupBox so callers can add the box to a stack.
-        layout.Tag = group;
-        return layout;
-    }
-
-    private static Label Label(string text)
-        => new() { Text = text, TextAlign = System.Drawing.ContentAlignment.MiddleLeft, AutoSize = false, Dock = DockStyle.Fill };
-
-    private static CheckBox Check(string text) => new() { Text = text, AutoSize = true };
-
-    private static ComboBox Combo(IEnumerable<string> items, bool editable = false, int width = 170)
-    {
-        var combo = new ComboBox
-        {
-            Dock = DockStyle.Left,
-            Width = width,
-            DropDownStyle = editable ? ComboBoxStyle.DropDown : ComboBoxStyle.DropDownList
-        };
-        combo.Items.AddRange(items.Cast<object>().ToArray());
-        return combo;
-    }
-
-    private static Panel RowWithTrailingControl(Control main, Control trailing)
-    {
-        var panel = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Fill };
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, trailing.Width + 12));
-        main.Dock = DockStyle.Fill;
-        trailing.Dock = DockStyle.Fill;
-        panel.Controls.Add(main, 0, 0);
-        panel.Controls.Add(trailing, 1, 0);
-        return panel;
-    }
-
-    private static Control TimeRow(out NumericUpDown hour, out NumericUpDown minute, int hourValue, int minuteValue)
-    {
-        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill };
-        hour = new NumericUpDown { Minimum = 0, Maximum = 23, Width = 55, Value = hourValue };
-        minute = new NumericUpDown { Minimum = 0, Maximum = 59, Width = 55, Value = minuteValue };
-        panel.Controls.Add(hour);
-        panel.Controls.Add(new Label { Text = ":", AutoSize = true, Margin = new Padding(4, 6, 4, 0) });
-        panel.Controls.Add(minute);
-        return panel;
     }
 }

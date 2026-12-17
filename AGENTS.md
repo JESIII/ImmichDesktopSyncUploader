@@ -12,6 +12,8 @@ Authoritative context for AI agents working on the **ImmichUploader** .NET 8 Win
 - **Keep the PowerShell fallback aligned**: [`Upload-Immich.ps1`](Upload-Immich.ps1) mirrors the batch behavior. Update it when you change upload flags, concurrency semantics, or secret delivery.
 - **Always leave the tree green**: build and test before finishing (see §9).
 
+> **UI note**: The main window is a custom-drawn WinForms surface (`UiTheme.cs` / `UiControls.cs`): warm-paper palette, sidebar navigation, rounded cards, and mono metric numerals. Keep new UI in the same theme and scale manual layouts with `Px()` — do not add nested `TabControl` chrome or fixed row heights that clip at 125% DPI.
+
 ---
 
 ## 2. Environment & Tooling
@@ -45,9 +47,10 @@ TrayAppContext (WinForms)  →  UploadOrchestrator  →  IUploadRunner  →  imm
 
 | File | Role |
 |------|------|
-| [`Program.cs`](Program.cs:22) | `TrayAppContext`: tray icon/menu, watcher lifecycle, coalesced run requests, settings wiring; implements `IMainFormHost` |
-| [`MainForm.cs`](MainForm.cs:40) | Main window: Dashboard (run controls, status, command preview, activity log) + Settings tab; mirrors every tray action |
-| [`SettingsPanel.cs`](SettingsPanel.cs:11) | Shared settings UI (Server / Folders & Concurrency / immich-go Options / Schedule & Watcher / Startup) |
+| [`Program.cs`](Program.cs:22) | `TrayAppContext`: tray icon/menu, watcher lifecycle, coalesced run requests, settings wiring, single-instance show signal, startup-entry reconciliation; implements `IMainFormHost` |
+| [`MainForm.cs`](MainForm.cs:40) | Borderless warm-paper window: sidebar navigation (Dashboard / Activity / five settings sections), metric cards, recent activity, engine card, run controls, activity log + command preview; mirrors every tray action |
+| [`SettingsPanel.cs`](SettingsPanel.cs:11) | Shared settings UI split into five sections (Server / Folders / Options / Schedule / Startup), selected by the host sidebar — no nested TabControl |
+| [`UiTheme.cs`](UiTheme.cs:1) / [`UiControls.cs`](UiControls.cs:1) | Shared palette/typography/drawing helpers and custom-painted cards, buttons, switch checkboxes, pills, nav items, activity list, stat cards |
 | [`UploadOrchestrator.cs`](UploadOrchestrator.cs:14) | Targeted/full runs, trigger coalescing, process concurrency, cancellation, durable state |
 | [`ImmichGoRunner.cs`](ImmichGoRunner.cs:30) | Centralized argv/env construction + process execution |
 | [`FolderWatcher.cs`](FolderWatcher.cs:36) | Recursive `FileSystemWatcher`, readiness probe, batch hand-off |
@@ -68,7 +71,7 @@ Written next to the executable (or the configured log dir): `config.json`, `stat
 
 ### Branding assets
 
-`Assets\app.ico` is both the Win32 exe icon (`<ApplicationIcon>`) and the window/taskbar icon; `Assets\app.png` and `Assets\app-small.png` are the masters (the small one is the simplified glyph). The `.ico` and the small PNG are embedded as resources (`ImmichUploader.Assets.*`) so single-file publishes and `dotnet run` need no loose asset files. Tray glyphs are drawn at runtime: the logo inside a rounded frame whose gradient carries the state colour (idle blue, running green, paused amber, error red), with a bright/dim green blink while a run is active.
+`Assets\app.ico` is both the Win32 exe icon (`<ApplicationIcon>`) and the window/taskbar icon; `Assets\app.png` and `Assets\app-small.png` are the masters (the small one is the simplified glyph). The `.ico` and the small PNG are embedded as resources (`ImmichUploader.Assets.*`) so single-file publishes and `dotnet run` need no loose asset files. The sidebar brand row uses the embedded small artwork (`TrayIcons.BrandArtwork`) — do not reintroduce an orange asterisk/starburst mark. Tray glyphs are drawn at runtime: the logo inside a rounded frame whose gradient carries the state colour (idle blue, running green, paused amber, error red), with a bright/dim green blink while a run is active.
 
 ---
 
@@ -100,7 +103,7 @@ Written next to the executable (or the configured log dir): `config.json`, `stat
 
 ## 6. Testing
 
-- **Suite Metrics**: **64 tests across 7 test classes** (`ArgumentGenerationTests`, `ConfigMigrationTests`, `DebounceQueueTests`, `SchedulingTests`, `OrchestratorTests`, `PathAndWatcherTests`, `TrayIconTests`).
+- **Suite Metrics**: **71 tests across 8 test classes** (`ArgumentGenerationTests`, `AutoStartTests`, `ConfigMigrationTests`, `DebounceQueueTests`, `SchedulingTests`, `OrchestratorTests`, `PathAndWatcherTests`, `TrayIconTests`).
 - **Conventions**:
   - The orchestrator is exercised through [`UploadRequest`](IUploadRunner.cs:16) and a `FakeRunner` (see [`TestSupport.cs`](ImmichUploader.Tests/TestSupport.cs:45)); never shell out to a real `immich-go` in tests.
   - Inject `loadState`/`saveState` into `UploadOrchestrator`/`Scheduler` to keep tests off the filesystem.
@@ -143,6 +146,8 @@ Written next to the executable (or the configured log dir): `config.json`, `stat
 9. **Editing `Upload-Immich.ps1` without re-checking syntax** — parse it before finishing (see §9).
 10. **Duplicating settings controls** — all settings live in [`SettingsPanel`](SettingsPanel.cs:11); `MainForm` and `SettingsForm` only host it. Add a control once, in the panel.
 11. **Adding a flag in only one place** — a new flag needs: `AppConfig` field + `Normalize`, emission in `BuildInvocation`, a control in `SettingsPanel`, a mirror in `Upload-Immich.ps1`, and an `ArgumentGenerationTests` case.
+12. **Trusting AutoScaleMode on a programmatically built borderless form** — the window scales itself once from the system DPI (`UiDraw.SystemDpiScale()` + `Scale(...)` in `MainForm`/`SettingsForm`) and positions manual layouts with `Px()`. `ThemedButton`/`SwitchCheck` inherit ButtonBase and must clear their own background inside `OnPaint` (ButtonBase does not reliably invoke the overridden `OnPaintBackground`).
+13. **Relying on the registry entry never disappearing** — `TrayAppContext` reconciles autostart on every launch (repairs a missing/stale Run entry, adopts an installer-created entry pointing at this exe) and `AutoStart.Apply` writes `--tray` only when `StartMinimizedToTray` is on. Don't move that logic back into a one-time checkbox-change side effect.
 
 ---
 

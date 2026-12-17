@@ -43,6 +43,13 @@ public static class ConfigStore
         cfg.Normalize();
         var path = cfg.ResolveConfigPath();
         var json = JsonSerializer.Serialize(cfg, Options);
-        File.WriteAllText(path, json);
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, json);
+        try { File.Move(tmp, path, overwrite: true); }
+        catch
+        {
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(tmp, path);
+        }
     }
 }

@@ -12,9 +12,10 @@ It runs in the system tray, uploads on a schedule, watches folders in real time,
 ImmichUploader\
 ├── ImmichUploader.csproj        # .NET 8 WinForms app
 ├── Program.cs                   # tray icon + context menu + watcher wiring
-├── MainForm.cs                  # main window: dashboard + settings tab
+├── MainForm.cs                  # main window: sidebar, dashboard, activity, settings host
 ├── SettingsPanel.cs             # shared settings UI (immich-go flag surface)
 ├── SettingsForm.cs              # modal settings dialog (hosts SettingsPanel)
+├── UiTheme.cs / UiControls.cs   # warm-paper theme, palette, custom-painted controls
 ├── UploadOrchestrator.cs        # targeted/full runs, coalescing, concurrency
 ├── Scheduler.cs                 # optional weekly partial + monthly full scans
 ├── ImmichGoRunner.cs            # centralized immich-go argv/env construction
@@ -77,7 +78,7 @@ Drop `immich-go.exe` into the same folder before first run.
 dotnet test -c Release
 ```
 
-From `ImmichUploader.Tests\` (or the repo root if a solution is used). The suite (64 tests) covers argument generation for the full flag surface, secret handling, config migration/clamping, fixed-window debounce behavior, scheduling math and toggles, process concurrency, trigger coalescing, cancellation, pause safety, and the app/tray artwork (embedded resources + per-state colour coding).
+From `ImmichUploader.Tests\` (or the repo root if a solution is used). The suite (71 tests) covers argument generation for the full flag surface (including no duplicate flags), secret handling, config migration/clamping and full-config snapshots, fixed-window debounce behavior, scheduling math and toggles, process concurrency, trigger coalescing, cancellation, pause safety, autostart command/path handling, and the app/tray artwork (embedded resources + per-state colour coding).
 
 ## Build the installer
 
@@ -115,18 +116,18 @@ The installer upgrades in place (same `AppId`, `ignoreversion` files, same targe
 
 ## First-run configuration
 
-Right-click the tray icon → **Settings...**
+Right-click the tray icon → **Settings...** (opens the sidebar's Connection page)
 
-1. **Server** tab — Immich URL, API key, optional **Admin API key**, and the `immich-go` path.
+1. **Connection** section — Immich URL, API key, optional **Admin API key**, and the `immich-go` path.
    - The **Admin API key** is only needed to **pause Immich background jobs**. Both keys are passed to `immich-go` through environment variables and are never written to argv or logs.
    - You can seed the keys from `IMMICH_API_KEY` / `IMMICH_ADMIN_API_KEY` before first launch.
-2. **Folders & Concurrency** tab — add source folders (validated on save; missing/duplicate paths warn but are allowed), and set the two independent concurrency knobs:
+2. **Folders** section — add source folders (validated on save; missing/duplicate paths warn but are allowed), and set the two independent concurrency knobs:
    - **Concurrent processes** — how many `immich-go` processes run at once (one per source folder).
    - **Tasks per process** — immich-go `--concurrent-tasks` inside a single process (1–20).
-3. **immich-go Options** tab — the full curated, typed `immich-go` upload flag surface (see **Main window** above), including on-errors behavior, burst/RAW+JPEG/HEIC+JPEG handling, client timeout, recursive scanning, session tagging, SSL verification, overwrite, dry-run, and opt-in job pausing.
-4. **Schedule & Watcher** tab — optional weekly incremental scan, optional monthly full rescan, and the real-time watcher (enable + debounce seconds).
-5. **Startup & Logs** tab — autostart, start minimized, and the log folder.
-6. **Save**.
+3. **Upload options** section — the full curated, typed `immich-go` upload flag surface (see **Main window** above), including on-errors behavior, burst/RAW+JPEG/HEIC+JPEG handling, client timeout, recursive scanning, session tagging, SSL verification, overwrite, dry-run, and opt-in job pausing.
+4. **Schedule** section — optional weekly incremental scan, optional monthly full rescan, and the real-time watcher (enable + debounce seconds).
+5. **Startup & logs** section — autostart, start minimized, and the log folder.
+6. **Save changes**.
 
 ## Tray menu reference
 
@@ -134,8 +135,8 @@ Right-click the tray icon → **Settings...**
 |------|---------|
 | Status | Live label: Idle / Running / Running (queued) / Paused / Cancelling / Error |
 | Watcher | Live watcher state (active / disabled / no existing folders) |
-| Open dashboard | Opens the main window (Dashboard tab) |
-| Settings... | Opens the main window (Settings tab) |
+| Open dashboard | Opens the main window on Dashboard |
+| Settings... | Opens the main window on the Connection settings page |
 | Run now | Incremental upload using the per-folder last-success timestamp |
 | Run full rescan now | Ignores `state.json`, scans everything |
 | Pause / Resume | Blocks new folder processes without cancelling running ones |
@@ -146,14 +147,19 @@ Right-click the tray icon → **Settings...**
 
 ## Main window
 
-The tray app opens a main window (double-click the tray icon, or **Open dashboard**). It has two tabs:
+The tray app opens a warm-paper desktop window (double-click the tray icon, or **Open dashboard**; launching a second copy surfaces the existing window). A left sidebar switches between pages:
 
-- **Dashboard** — live status (state, trigger, watcher, last run), the same run controls as the tray (**Run now**, **Run full rescan**, **Pause/Resume**, **Cancel**), a real-time **immich-go command preview** (secrets omitted), and an activity log. Every tray action is available here, so the GUI and tray are equivalent.
-- **Settings** — the full settings surface, including the **immich-go Options** tab.
+- **Dashboard** — greeting + watcher status pill, three summary cards (source folders, parallel processes, next weekly scan), **Recent activity**, a compact **Command preview** (secrets omitted), and an **Engine** card (server, immich-go binary, concurrency, real-time watcher switch) beside a **Run control** card with **Run now**, **Full rescan**, **Pause/Resume**, and **Cancel**. Every tray action is available here.
+- **Activity** — full session log (with Clear), the complete immich-go command preview with Copy, and shortcuts to open the log folder / state file.
+- **Settings** — sidebar sections for **Connection**, **Folders**, **Upload options**, **Schedule**, and **Startup & logs**, with one **Save changes** action. Settings live in the shared `SettingsPanel`, so the main window and settings dialog stay identical.
 
-The **immich-go Options** tab mirrors the immich-go-gui layout: a *Source & organization* section (album organization, put-all-into-album, burst, RAW+JPEG, HEIC+JPEG) and an *Advanced options* section (recursive, date-from-name, sidecars, Epson FastFoto, folder-as-tags, session tag, API trace, SSL, overwrite, dry-run, job pausing, device UUID, time zone, album path joiner, on-errors, client timeout, include/exclude extensions, media type, log level, skip-file patterns, custom tags). Options are emitted only when enabled; booleans that default to true upstream emit an explicit `=false` when turned off.
+The **Upload options** page mirrors the immich-go-gui layout: an *Organization* card (album organization, put-all-into-album, burst, RAW+JPEG, HEIC+JPEG), a *Behavior & safety* switch grid (recursive, date-from-name, sidecars, Epson FastFoto, folder-as-tags, session tag, API trace, SSL, overwrite, dry-run, job pausing), plus *Naming & time* and *Filters & logging* cards (device UUID, time zone, album path joiner, on-errors, client timeout, include/exclude extensions, media type, log level, skip-file patterns, custom tags). Options are emitted only when enabled; booleans that default to true upstream emit an explicit `=false` when turned off.
 
-Closing the window hides it to the tray; use **Quit** to exit.
+Closing the window hides it to the tray (the first time, a balloon explains that the app is still running); use **Quit** in the sidebar or tray menu to exit.
+
+### Windows startup
+
+The **Startup & logs** page controls **Launch Immich Uploader when Windows starts** and **Start minimized to the system tray**. The app reconciles the per-user Run entry with these settings on every launch: a missing or stale entry is repaired, a moved executable is updated, and an installer-created entry pointing at this executable is adopted. `--tray` is only written to the Run entry when "Start minimized" is on; launching the app yourself still opens the dashboard.
 
 ## How the efficiency features work
 
@@ -198,7 +204,7 @@ powershell -ExecutionPolicy Bypass -File Upload-Immich.ps1 -FullRescan -PauseJob
 
 - **"The filename, directory name, or volume label syntax is incorrect"** — a folder path contained a stray quote. Remove wrapping quotes; the app escapes automatically.
 - **Tray icon doesn't appear** — check Task Manager for `ImmichUploader.exe`. It shows a balloon tip on first run unless launched with `--tray`.
-- **Autostart not sticking** — check `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` for the `ImmichUploader` value.
+- **Autostart not sticking** — the app now verifies and repairs the `ImmichUploader` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` on every launch. If you prefer to inspect it manually, the value should be `"<path to ImmichUploader.exe>" --tray` when "Start minimized" is enabled, or just `"<path to ImmichUploader.exe>"` otherwise.
 - **Watcher shows "inactive"** — enable it in **Settings → Schedule & Watcher**, and make sure the source folders exist. Missing folders are skipped (and reported in logs).
 - **Pause Immich jobs is greyed out** — add an **Admin API key** on the Server tab; pausing is disabled without one.
 - **Nothing seems to upload** — open the log folder and inspect the most recent `upload-*.log`.

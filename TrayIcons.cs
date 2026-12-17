@@ -24,6 +24,9 @@ public static class TrayIcons
     /// <summary>Window and taskbar icon; multi-size, from the embedded .ico.</summary>
     public static Icon App => WindowIcon.Value;
 
+    /// <summary>Small embedded logo used by the sidebar brand row.</summary>
+    public static Bitmap? BrandArtwork => Artwork.Value;
+
     public static Icon CreateIdle() => Render(Color.FromArgb(0, 132, 224), Color.FromArgb(0, 92, 168));
 
     public static Icon CreateRunning() => Render(Color.FromArgb(0, 210, 108), Color.FromArgb(0, 148, 70));

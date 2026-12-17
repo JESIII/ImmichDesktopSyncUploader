@@ -212,6 +212,23 @@ public sealed class AppConfig
     }
 
     /// <summary>
+    /// Copy every persisted setting from <paramref name="other"/> into this
+    /// instance (preserving object identity for long-lived consumers such as
+    /// the scheduler) and normalize the result.
+    /// </summary>
+    public void CopyFrom(AppConfig other)
+    {
+        var copy = other.Clone();
+        foreach (var property in typeof(AppConfig).GetProperties(
+                     System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+        {
+            if (property.CanRead && property.CanWrite)
+                property.SetValue(this, property.GetValue(copy));
+        }
+        Normalize();
+    }
+
+    /// <summary>
     /// Clamp and default all values so a migrated or hand-edited config is
     /// always internally consistent. Safe to call repeatedly.
     /// </summary>

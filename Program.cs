@@ -12,20 +12,24 @@ internal static class Program
     /// </summary>
     public const string SingleInstanceMutexName = "ImmichUploader.SingleInstance";
 
+    private const string ShowDashboardEventName = "ImmichUploader.ShowDashboard";
+
     [STAThread]
     private static int Main(string[] args)
     {
+        using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowDashboardEventName);
         using var mutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var createdNew);
         if (!createdNew)
         {
-            // Another instance already owns the tray; exit quietly.
+            // Another instance already owns the tray; ask it to surface the
+            // dashboard instead of silently doing nothing.
+            try { showEvent.Set(); } catch { }
             return 0;
         }
 
-        var startMinimized = args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase));
+        var startMinimized = args.Any(a => string.Equals(a, AutoStart.TrayArgument, StringComparison.OrdinalIgnoreCase));
         ApplicationConfiguration.Initialize();
-        Application.SetHighDpiMode(HighDpiMode.SystemAware);
-        Application.Run(new TrayAppContext(startMinimized));
+        Application.Run(new TrayAppContext(startMinimized, showEvent));
         return 0;
     }
 }
@@ -43,6 +47,9 @@ public sealed class TrayAppContext : ApplicationContext, IMainFormHost
     private readonly FolderWatcher _watcher;
     private readonly Scheduler _scheduler;
     private readonly MainForm _mainForm;
+    private readonly EventWaitHandle? _showEvent;
+    private RegisteredWaitHandle? _showEventWait;
+    private string? _startupWarning;
 
     private readonly ToolStripMenuItem _runNowItem;
     private readonly ToolStripMenuItem _runFullItem;
@@ -60,15 +67,18 @@ public sealed class TrayAppContext : ApplicationContext, IMainFormHost
     private readonly System.Windows.Forms.Timer _iconTimer;
     private bool _blinkOn;
     private bool _lastRunFailed;
+    private bool _hiddenHintShown;
+    private int _folderFailureToasts;
     private string _lastStatusText = "Idle";
 
     public event Action<string>? LogReceived;
     public event Action<UploadOrchestrator.RunSummary>? RunFinished;
     public event Action? StateChanged;
 
-    public TrayAppContext(bool startMinimized)
+    public TrayAppContext(bool startMinimized, EventWaitHandle? showEvent = null)
     {
         _uiContext = WindowsFormsSynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+        _showEvent = showEvent;
 
         _cfg = ConfigStore.Load();
         if (string.IsNullOrWhiteSpace(_cfg.ApiKey))
@@ -76,7 +86,18 @@ public sealed class TrayAppContext : ApplicationContext, IMainFormHost
         if (string.IsNullOrWhiteSpace(_cfg.AdminApiKey))
             _cfg.AdminApiKey = Environment.GetEnvironmentVariable("IMMICH_ADMIN_API_KEY") ?? "";
         _cfg.Normalize();
-        ConfigStore.Save(_cfg);
+
+        // Reconcile the Windows Run entry with the saved setting: repair a
+        // missing/stale entry on every launch, and adopt an installer-created
+        // entry when it points at this executable.
+        if (!_cfg.LaunchOnWindowsStartup && AutoStart.IsEnabledForCurrentExecutable())
+            _cfg.LaunchOnWindowsStartup = true;
+        try { ConfigStore.Save(_cfg); } catch { }
+        if (_cfg.LaunchOnWindowsStartup)
+        {
+            try { AutoStart.Apply(true, _cfg.StartMinimizedToTray); }
+            catch (Exception ex) { _startupWarning = $"[warn] Windows autostart could not be updated: {ex.Message}"; }
+        }
 
         _iconIdle = TrayIcons.CreateIdle();
         _iconRunning = TrayIcons.CreateRunning();
@@ -160,6 +181,18 @@ public sealed class TrayAppContext : ApplicationContext, IMainFormHost
         UpdateWatcherStatus();
         _mainForm.RefreshFromConfig();
 
+        if (_showEvent is not null)
+        {
+            _showEventWait = ThreadPool.RegisterWaitForSingleObject(
+                _showEvent,
+                (_, _) => _uiContext.Post(_ => _mainForm.ShowDashboard(), null),
+                null,
+                Timeout.Infinite,
+                executeOnlyOnce: false);
+        }
+
+        if (_startupWarning is not null) OnLog(_startupWarning);
+
         if (startMinimized)
         {
             _tray.ShowBalloonTip(4000, "Immich Uploader", "Running in the system tray. Double-click to open the dashboard.", ToolTipIcon.Info);
@@ -175,6 +208,7 @@ public sealed class TrayAppContext : ApplicationContext, IMainFormHost
     AppConfig IMainFormHost.Config => _cfg;
     bool IMainFormHost.IsRunning => _orchestrator.IsRunning;
     bool IMainFormHost.IsPaused => _orchestrator.IsPaused;
+    bool IMainFormHost.LastRunFailed => _lastRunFailed;
     string IMainFormHost.CurrentTrigger => _orchestrator.CurrentTrigger;
     bool IMainFormHost.WatcherEnabled => _cfg.WatcherEnabled;
     bool IMainFormHost.WatcherRunning => _watcher.IsRunning;
@@ -192,12 +226,43 @@ public sealed class TrayAppContext : ApplicationContext, IMainFormHost
 
     void IMainFormHost.OpenStateFile() => OpenStateFile();
 
+    void IMainFormHost.Quit() => ExitThread();
+
+    void IMainFormHost.NotifyHiddenToTray()
+    {
+        if (_hiddenHintShown) return;
+        _hiddenHintShown = true;
+        _tray.ShowBalloonTip(2600, "Immich Uploader",
+            "Still running in the system tray. Double-click the tray icon to reopen, or right-click it to quit.",
+            ToolTipIcon.Info);
+    }
+
     void IMainFormHost.ApplySettings(AppConfig updated)
     {
-        ApplyConfig(updated);
-        ConfigStore.Save(_cfg);
+        var wasAutostart = _cfg.LaunchOnWindowsStartup;
+        var watcherChanged = _cfg.WatcherEnabled != updated.WatcherEnabled
+            || _cfg.WatcherDebounceSeconds != updated.WatcherDebounceSeconds
+            || !_cfg.Folders.SequenceEqual(updated.Folders, StringComparer.OrdinalIgnoreCase);
+        _cfg.CopyFrom(updated);
+
+        try { ConfigStore.Save(_cfg); }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Could not save settings: {ex.Message}", "Immich Uploader", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        try
+        {
+            if (_cfg.LaunchOnWindowsStartup) AutoStart.Apply(true, _cfg.StartMinimizedToTray);
+            else if (wasAutostart) AutoStart.Apply(false, _cfg.StartMinimizedToTray);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Could not update Windows startup: {ex.Message}", "Immich Uploader", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
         _scheduler.OnConfigChanged();
-        _watcher.Refresh(_cfg);
+        if (watcherChanged) _watcher.Refresh(_cfg);
         _watcherItem.Checked = _cfg.WatcherEnabled;
         UpdateWatcherStatus();
         RaiseStateChanged();
@@ -209,6 +274,9 @@ public sealed class TrayAppContext : ApplicationContext, IMainFormHost
 
     private void RequestRun(bool full, string trigger)
     {
+        // A fresh run should always be able to show its failure toast even if
+        // the previous run had one.
+        Interlocked.Exchange(ref _folderFailureToasts, 0);
         // Coalescing lives in the orchestrator; a request while busy is merged.
         _orchestrator.RequestRun(_cfg, new UploadOrchestrator.RunOptions
         {
@@ -298,21 +366,25 @@ public sealed class TrayAppContext : ApplicationContext, IMainFormHost
         _uiContext.Post(_ =>
         {
             UpdateStatusFromLog(msg);
-            UpdateTrayIcon();
             LogReceived?.Invoke(msg);
         }, null);
     }
 
     private void UpdateStatusFromLog(string msg)
     {
-        if (msg.StartsWith("[start]")) _lastStatusText = "Running";
-        else if (msg.StartsWith("[pause]")) _lastStatusText = msg.Contains("Paused") ? "Paused" : "Running";
-        else if (msg.StartsWith("[queue]")) _lastStatusText = "Running (queued)";
-        else if (msg.StartsWith("[done]")) _lastStatusText = "Idle";
-        else if (msg.StartsWith("[cancel]")) _lastStatusText = "Cancelling";
-        else if (msg.StartsWith("[error]")) _lastStatusText = "Error";
+        string? next = null;
+        if (msg.StartsWith("[start]")) next = "Running";
+        else if (msg.StartsWith("[pause]")) next = msg.Contains("Paused") ? "Paused" : "Running";
+        else if (msg.StartsWith("[queue]")) next = "Running (queued)";
+        else if (msg.StartsWith("[done]")) next = "Idle";
+        else if (msg.StartsWith("[cancel]")) next = "Cancelling";
+        else if (msg.StartsWith("[error]")) next = "Error";
+        if (next is null || next == _lastStatusText) return;
+
+        _lastStatusText = next;
         _statusItem.Text = $"Status: {_lastStatusText}";
         _tray.Text = Truncate($"Immich Uploader - {_lastStatusText}", 63);
+        UpdateTrayIcon();
         RaiseStateChanged();
     }
 
@@ -327,9 +399,12 @@ public sealed class TrayAppContext : ApplicationContext, IMainFormHost
     {
         _uiContext.Post(_ =>
         {
-            if (!result.Success)
+            if (!result.Success && Interlocked.Increment(ref _folderFailureToasts) == 1)
             {
-                _tray.ShowBalloonTip(5000, "Immich Uploader - Folder failed", result.Message, ToolTipIcon.Warning);
+                var folder = string.IsNullOrWhiteSpace(result.SourceFolder)
+                    ? "Folder"
+                    : Path.GetFileName(result.SourceFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                _tray.ShowBalloonTip(5000, "Immich Uploader - Folder failed", $"{folder}: {result.Message}", ToolTipIcon.Warning);
             }
         }, null);
     }
@@ -339,6 +414,7 @@ public sealed class TrayAppContext : ApplicationContext, IMainFormHost
         _uiContext.Post(_ =>
         {
             _iconTimer.Stop();
+            Interlocked.Exchange(ref _folderFailureToasts, 0);
             _lastRunFailed = !summary.Cancelled && summary.FailCount > 0;
             UpdateTrayIcon();
             var icon = summary.FailCount == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning;
@@ -382,62 +458,6 @@ public sealed class TrayAppContext : ApplicationContext, IMainFormHost
 
     // ── Settings ───────────────────────────────────────────────
 
-    private void ApplyConfig(AppConfig updated)
-    {
-        _cfg.Server = updated.Server;
-        _cfg.ApiKey = updated.ApiKey;
-        _cfg.AdminApiKey = updated.AdminApiKey;
-        _cfg.Folders = updated.Folders;
-        _cfg.Concurrency = updated.Concurrency;
-        _cfg.MaxParallelProcesses = updated.MaxParallelProcesses;
-        _cfg.DaysBack = updated.DaysBack;
-
-        _cfg.FolderAsAlbum = updated.FolderAsAlbum;
-        _cfg.IntoAlbum = updated.IntoAlbum;
-        _cfg.ManageBurst = updated.ManageBurst;
-        _cfg.ManageRawJpeg = updated.ManageRawJpeg;
-        _cfg.ManageHeicJpeg = updated.ManageHeicJpeg;
-
-        _cfg.Recursive = updated.Recursive;
-        _cfg.DateFromName = updated.DateFromName;
-        _cfg.IgnoreSidecarFiles = updated.IgnoreSidecarFiles;
-        _cfg.ManageEpsonFastFoto = updated.ManageEpsonFastFoto;
-        _cfg.FolderAsTags = updated.FolderAsTags;
-        _cfg.SessionTag = updated.SessionTag;
-        _cfg.ApiTrace = updated.ApiTrace;
-        _cfg.SkipSslVerify = updated.SkipSslVerify;
-        _cfg.Overwrite = updated.Overwrite;
-        _cfg.DryRun = updated.DryRun;
-        _cfg.PauseImmichJobs = updated.PauseImmichJobs;
-        _cfg.DeviceUuid = updated.DeviceUuid;
-        _cfg.TimeZone = updated.TimeZone;
-        _cfg.AlbumPathJoiner = updated.AlbumPathJoiner;
-        _cfg.OnErrors = updated.OnErrors;
-        _cfg.ClientTimeoutMinutes = updated.ClientTimeoutMinutes;
-        _cfg.IncludeExtensions = updated.IncludeExtensions;
-        _cfg.ExcludeExtensions = updated.ExcludeExtensions;
-        _cfg.BanFiles = updated.BanFiles;
-        _cfg.Tags = updated.Tags;
-        _cfg.IncludeType = updated.IncludeType;
-        _cfg.LogLevel = updated.LogLevel;
-
-        _cfg.LogDir = updated.LogDir;
-        _cfg.ImmichGoPath = updated.ImmichGoPath;
-        _cfg.LaunchOnWindowsStartup = updated.LaunchOnWindowsStartup;
-        _cfg.StartMinimizedToTray = updated.StartMinimizedToTray;
-        _cfg.WeeklyEnabled = updated.WeeklyEnabled;
-        _cfg.WeeklyDay = updated.WeeklyDay;
-        _cfg.WeeklyHour = updated.WeeklyHour;
-        _cfg.WeeklyMinute = updated.WeeklyMinute;
-        _cfg.MonthlyEnabled = updated.MonthlyEnabled;
-        _cfg.MonthlyRescanDay = updated.MonthlyRescanDay;
-        _cfg.MonthlyRescanHour = updated.MonthlyRescanHour;
-        _cfg.MonthlyRescanMinute = updated.MonthlyRescanMinute;
-        _cfg.WatcherEnabled = updated.WatcherEnabled;
-        _cfg.WatcherDebounceSeconds = updated.WatcherDebounceSeconds;
-        _cfg.Normalize();
-    }
-
     private void OpenLogFolder()
     {
         var dir = _cfg.DefaultLogDir;
@@ -468,6 +488,7 @@ public sealed class TrayAppContext : ApplicationContext, IMainFormHost
 
     protected override void ExitThreadCore()
     {
+        try { _showEventWait?.Unregister(null); } catch { }
         try { _scheduler.Stop(); } catch { }
         try { _watcher.Dispose(); } catch { }
         try { _orchestrator.Dispose(); } catch { }

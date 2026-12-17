@@ -299,6 +299,14 @@ public sealed class UploadOrchestrator : IDisposable
                 _pendingCfg = null;
             }
 
+            // Pause applies to the active run only; a finished or cancelled run
+            // must not leave the next manual/scheduled run gated off.
+            if (!_disposed)
+            {
+                _paused = false;
+                _pauseGate.Set();
+            }
+
             if (pending is not null && pendingCfg is not null && !_disposed)
             {
                 Log?.Invoke($"[queue] Starting coalesced run '{pending.Trigger}'.");
@@ -329,39 +337,9 @@ public sealed class UploadOrchestrator : IDisposable
         };
     }
 
-    private static AppConfig Clone(AppConfig c) => new()
-    {
-        ConfigVersion = c.ConfigVersion,
-        Server = c.Server,
-        ApiKey = c.ApiKey,
-        AdminApiKey = c.AdminApiKey,
-        Folders = new List<string>(c.Folders),
-        Concurrency = c.Concurrency,
-        MaxParallelProcesses = c.MaxParallelProcesses,
-        DaysBack = c.DaysBack,
-        OnErrors = c.OnErrors,
-        ManageBurst = c.ManageBurst,
-        ManageRawJpeg = c.ManageRawJpeg,
-        ClientTimeoutMinutes = c.ClientTimeoutMinutes,
-        SessionTag = c.SessionTag,
-        Recursive = c.Recursive,
-        SkipSslVerify = c.SkipSslVerify,
-        PauseImmichJobs = c.PauseImmichJobs,
-        LogDir = c.LogDir,
-        ImmichGoPath = c.ImmichGoPath,
-        LaunchOnWindowsStartup = c.LaunchOnWindowsStartup,
-        StartMinimizedToTray = c.StartMinimizedToTray,
-        WeeklyEnabled = c.WeeklyEnabled,
-        WeeklyDay = c.WeeklyDay,
-        WeeklyHour = c.WeeklyHour,
-        WeeklyMinute = c.WeeklyMinute,
-        MonthlyEnabled = c.MonthlyEnabled,
-        MonthlyRescanDay = c.MonthlyRescanDay,
-        MonthlyRescanHour = c.MonthlyRescanHour,
-        MonthlyRescanMinute = c.MonthlyRescanMinute,
-        WatcherEnabled = c.WatcherEnabled,
-        WatcherDebounceSeconds = c.WatcherDebounceSeconds
-    };
+    // Deep copy every setting (including the full immich-go flag surface) so a
+    // run can never silently fall back to defaults for options the user set.
+    private static AppConfig Clone(AppConfig c) => c.Clone();
 
     public void Dispose()
     {
