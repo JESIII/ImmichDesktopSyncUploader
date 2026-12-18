@@ -247,4 +247,6 @@ While developing, `config.json` / `state.json` are created under `bin\Release\ne
 
 ## Support
 
-If you find Immich Uploader useful, consider [buying me a coffee](https://buymeacoffee.com/zirjohn).
+If you find Immich Uploader useful, consider buying me a coffee:
+
+[<img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" width="217" />](https://buymeacoffee.com/zirjohn)
