@@ -244,3 +244,7 @@ dotnet test -c Release
 ```
 
 While developing, `config.json` / `state.json` are created under `bin\Release\net8.0-windows\`.
+
+## Support
+
+If you find Immich Uploader useful, consider [buying me a coffee](https://buymeacoffee.com/zirjohn).
